@@ -1,0 +1,91 @@
+{
+  "nodes": {
+    "Bagmati Province": {
+      "id": "Bagmati Province",
+      "label": "Bagmati Province",
+      "sources": [
+        {
+          "source": "nepal_geography.pdf",
+          "page": 2,
+          "chunk_index": 0
+        }
+      ]
+    },
+    "Kathmandu": {
+      "id": "Kathmandu",
+      "label": "Kathmandu",
+      "sources": [
+        {
+          "source": "nepal_geography.pdf",
+          "page": 2,
+          "chunk_index": 0
+        }
+      ]
+    },
+    "Nepal": {
+      "id": "Nepal",
+      "label": "Nepal",
+      "sources": [
+        {
+          "source": "nepal_geography.pdf",
+          "page": 2,
+          "chunk_index": 0
+        },
+        {
+          "source": "nepal_geography.pdf",
+          "page": 3,
+          "chunk_index": 1
+        }
+      ]
+    },
+    "It": {
+      "id": "It",
+      "label": "It",
+      "sources": [
+        {
+          "source": "nepal_geography.pdf",
+          "page": 3,
+          "chunk_index": 1
+        }
+      ]
+    },
+    "Pokhara": {
+      "id": "Pokhara",
+      "label": "Pokhara",
+      "sources": [
+        {
+          "source": "nepal_geography.pdf",
+          "page": 3,
+          "chunk_index": 1
+        }
+      ]
+    }
+  },
+  "hyperedges": [
+    {
+      "id": "he_1",
+      "nodes": [
+        "Bagmati Province",
+        "Kathmandu",
+        "Nepal"
+      ],
+      "text": "Kathmandu is the capital of Nepal. Kathmandu is located in Bagmati Province.",
+      "source": "nepal_geography.pdf",
+      "page": 2,
+      "chunk_index": 0
+    },
+    {
+      "id": "he_2",
+      "nodes": [
+        "It",
+        "Nepal",
+        "Pokhara"
+      ],
+      "text": "Pokhara is a city in Nepal. It is known for its natural scenery.",
+      "source": "nepal_geography.pdf",
+      "page": 3,
+      "chunk_index": 1
+    }
+  ],
+  "next_edge_id": 3
+}
