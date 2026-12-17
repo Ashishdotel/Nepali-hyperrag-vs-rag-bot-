@@ -1,0 +1,121 @@
+import json
+
+import numpy as np
+
+from backend.services import entity_extraction as ee
+from backend.services.hypergraph_service import HyperGraphService
+from tests.conftest import fake_embed
+
+CHUNKS = [
+    {"text": "काठमाडौं नेपालको राजधानी हो। यो सहर बागमती प्रदेशमा पर्छ।", "title": "काठमाडौं",
+     "title_en": "Kathmandu", "doc_id": "d1", "source": "c.json", "page": None, "chunk_index": 0},
+    {"text": "बागमती प्रदेशको राजधानी हेटौंडा हो।", "title": "बागमती प्रदेश", "title_en": "Bagmati Province",
+     "doc_id": "d2", "source": "c.json", "page": None, "chunk_index": 1},
+    {"text": "हेटौंडा मकवानपुर जिल्लामा पर्ने सहर हो।", "title": "हेटौंडा", "title_en": "Hetauda",
+     "doc_id": "d3", "source": "c.json", "page": None, "chunk_index": 2},
+    {"text": "पोखरा गण्डकी प्रदेशको सहर हो।", "title": "पोखरा", "title_en": "Pokhara",
+     "doc_id": "d4", "source": "c.json", "page": None, "chunk_index": 3},
+]
+
+
+def test_canonical_key_folds_spelling_variants():
+    assert ee.canonical_key("काठमाडौँ") == ee.canonical_key("काठमाडौं")
+    assert ee.canonical_key(" Kathmandu, ") == "kathmandu"
+
+
+def test_gazetteer_matches_with_case_endings_and_aliases():
+    g = ee.Gazetteer.from_chunks(CHUNKS)
+    found = g.find("काठमाडौंमा बस्ने मानिस बागमती प्रदेशको राजधानी जान्छन्।")
+    assert ee.canonical_key("काठमाडौं") in found
+    assert ee.canonical_key("बागमती प्रदेश") in found
+    assert g.resolve("Kathmandu") == ee.canonical_key("काठमाडौं")
+    assert g.resolve("हेटौंडाबाट") == ee.canonical_key("हेटौंडा")
+    # a suffix is not stripped from the first word of a multi-word name
+    assert ee.canonical_key("बागमती प्रदेश") not in g.find("बागमतीको प्रदेश")
+
+
+def test_suffix_strip_does_not_damage_unrelated_words():
+    g = ee.Gazetteer.from_chunks(CHUNKS)
+    assert g.resolve("अमेरिका") is None  # ends in का but is not काठमाडौं etc.
+
+
+def test_cooccurrence_edges_link_all_entities_in_sentence():
+    g = HyperGraphService(graph_path="unused.json")
+    g.add_document_chunks(CHUNKS, replace=True, extractor="gazetteer")
+    edge = next(e for e in g.hyperedges if e["evidence"].startswith("बागमती प्रदेशको राजधानी"))
+    assert set(edge["nodes"]) == {ee.canonical_key("बागमती प्रदेश"), ee.canonical_key("हेटौंडा")}
+    assert edge["kind"] == "cooccurrence" and edge["relation"] is None
+    # "यो सहर ..." names no entity itself but is linked to its document topic
+    topic_edge = next(e for e in g.hyperedges if e["evidence"].startswith("यो सहर"))
+    assert ee.canonical_key("काठमाडौं") in topic_edge["nodes"]
+    stats = g.stats()
+    assert stats["hyperedges"] == len(g.hyperedges) and stats["chunks_without_edges"] == 0
+
+
+def fake_llm(responses):
+    calls = []
+
+    def generate(prompt, **kw):
+        calls.append(prompt)
+        return {"text": responses.pop(0), "prompt_tokens": 100, "completion_tokens": 20, "llm_ms": 5.0}
+    generate.calls = calls
+    return generate
+
+
+def test_llm_facts_are_verified_against_the_chunk(tmp_path):
+    raw = json.dumps({"facts": [
+        {"statement": "हेटौंडा बागमती प्रदेशको राजधानी हो", "relation": "capital_of",
+         "entities": ["हेटौंडा", "बागमती प्रदेश"], "evidence": "बागमती प्रदेशको राजधानी हेटौंडा हो।"},
+        {"statement": "invented", "relation": "x", "entities": ["हेटौंडा", "भारत"],
+         "evidence": "यो वाक्य अनुच्छेदमा छैन।"},
+        {"statement": "unsupported entity", "relation": "x", "entities": ["जनकपुर"],
+         "evidence": "बागमती प्रदेशको राजधानी हेटौंडा हो।"},
+    ]}, ensure_ascii=False)
+    gen = fake_llm([raw])
+    g = HyperGraphService(graph_path=str(tmp_path / "g.json"))
+    summary = g.add_document_chunks([CHUNKS[1]], replace=True, extractor="llm", generate_fn=gen,
+                                    llm_model="m", cache_path=str(tmp_path / "cache.jsonl"),
+                                    gazetteer=ee.Gazetteer.from_chunks(CHUNKS))
+    assert summary["facts_kept"] == 1
+    assert summary["dropped_evidence_not_found"] == 1
+    assert summary["dropped_no_supported_entity"] == 1
+    assert summary["prompt_tokens"] == 100
+    fact = g.hyperedges[0]
+    assert fact["kind"] == "fact" and fact["relation"] == "capital_of"
+    assert set(fact["nodes"]) == {ee.canonical_key("हेटौंडा"), ee.canonical_key("बागमती प्रदेश")}
+
+    # second build hits the cache: no new LLM call
+    g2 = HyperGraphService(graph_path=str(tmp_path / "g2.json"))
+    s2 = g2.add_document_chunks([CHUNKS[1]], replace=True, extractor="llm", generate_fn=fake_llm([]),
+                                llm_model="m", cache_path=str(tmp_path / "cache.jsonl"),
+                                gazetteer=ee.Gazetteer.from_chunks(CHUNKS))
+    assert s2["cache_hits"] == 1 and s2["llm_calls"] == 0 and s2["facts_kept"] == 1
+
+
+def test_llm_invalid_json_falls_back_to_gazetteer(tmp_path):
+    g = HyperGraphService(graph_path=str(tmp_path / "g.json"))
+    s = g.add_document_chunks([CHUNKS[1]], replace=True, extractor="llm", generate_fn=fake_llm(["not json"]),
+                              llm_model="m", gazetteer=ee.Gazetteer.from_chunks(CHUNKS))
+    assert s["fallback"] == 1 and g.hyperedges and g.hyperedges[0]["kind"] == "cooccurrence"
+
+
+def test_search_finds_multi_hop_passage_and_records_path(tmp_path):
+    g = HyperGraphService(graph_path=str(tmp_path / "g.json"))
+    g.add_document_chunks(CHUNKS, replace=True, extractor="gazetteer", embed_fn=fake_embed)
+    q = "काठमाडौं रहेको प्रदेशको राजधानी कुन हो?"
+    results = g.search(q, query_vector=fake_embed([q])[0], seed_k=1, hops=2, expand_limit=2)
+    assert results[0]["doc_id"] == "d1" and results[0]["expanded"] is False
+    assert any(r["doc_id"] == "d2" and r["expanded"] for r in results)  # reached via बागमती प्रदेश
+    assert len({r["chunk_key"] for r in results}) == len(results)
+    assert [r["rank"] for r in results] == list(range(1, len(results) + 1))
+
+
+def test_save_load_round_trip_and_remove_source(tmp_path):
+    g = HyperGraphService(graph_path=str(tmp_path / "g.json"))
+    g.add_document_chunks(CHUNKS, replace=True, embed_fn=fake_embed)
+    g.save()
+    g2 = HyperGraphService(graph_path=str(tmp_path / "g.json"))
+    g2.load()
+    assert len(g2.hyperedges) == len(g.hyperedges) and g2.edge_vectors.shape[0] == len(g2.hyperedges)
+    assert g2.remove_source("c.json") == len(g.hyperedges)
+    assert g2.nodes == {} and g2.chunks == {}

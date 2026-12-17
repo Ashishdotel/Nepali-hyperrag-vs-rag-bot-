@@ -75,6 +75,21 @@ class Settings(BaseSettings):
     hypergraph_expand_limit: int = Field(default=2)
     # Where the chatbot's graph is stored. Experiments use their own path.
     hypergraph_path: str = Field(default="./data/hypergraph/hypergraph.json")
+    # "basic" (original 11 names + English regex) | "gazetteer" (names from
+    # document titles, Nepali endings allowed) | "llm" (fact extraction with
+    # gazetteer fallback; slow, used for experiments)
+    hypergraph_extractor: str = Field(default="gazetteer")
+    # "chunk": an edge reuses its chunk's vector (no extra embedding calls)
+    # "edge":  each fact / sentence is embedded on its own (fact-level search)
+    hypergraph_edge_vectors: str = Field(default="chunk")
+    hypergraph_entity_weight: float = Field(default=0.3)
+    # Link each sentence to its document's title entity (JSON corpus)
+    hypergraph_link_topic: bool = Field(default=True)
+
+    # --- Hybrid fusion ---
+    hybrid_fusion: str = Field(default="rrf")        # "rrf" | "weighted"
+    hybrid_rrf_k: int = Field(default=60)
+    hybrid_vector_weight: float = Field(default=0.5)  # weighted fusion only
 
     # --- Generation settings for reproducible experiments ---
     llm_temperature: float = Field(default=0.0)

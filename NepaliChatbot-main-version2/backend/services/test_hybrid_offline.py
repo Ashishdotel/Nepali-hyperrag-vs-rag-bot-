@@ -17,6 +17,8 @@ def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     m = importlib.util.module_from_spec(spec); sys.modules[name] = m; spec.loader.exec_module(m); return m
 here = os.path.dirname(os.path.abspath(__file__))
+svc.nepali_text = load("backend.services.nepali_text", os.path.join(here, "nepali_text.py"))
+svc.entity_extraction = load("backend.services.entity_extraction", os.path.join(here, "entity_extraction.py"))
 hg = load("backend.services.hypergraph_service", os.path.join(here, "hypergraph_service.py"))
 svc.hypergraph_service = hg
 

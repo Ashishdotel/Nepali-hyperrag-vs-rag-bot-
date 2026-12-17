@@ -8,10 +8,15 @@ Functions provided:
     get_chat_response()         — Multilingual chat reply
     translate_text()            — Text translation between languages
     translate_image_document()  — OCR + translation from image (requires vision model)
+    generate()                  — Deterministic call for experiments and graph
+                                  extraction: fixed temperature and seed,
+                                  returns the text plus Ollama's token counts
+                                  and timings. The chatbot does not use it.
 """
 
+import time
 import httpx
-from typing import List, Dict
+from typing import List, Dict, Optional
 from backend.config import settings
 from backend.utils.logger import get_logger
 
@@ -102,6 +107,57 @@ def _chat(messages: List[Dict], model: str = None) -> str:
             f"Ollama request failed: {type(e).__name__}: {e}"
         )
         raise
+
+def generate(
+    prompt: str,
+    system: Optional[str] = None,
+    model: Optional[str] = None,
+    temperature: Optional[float] = None,
+    seed: Optional[int] = None,
+    max_tokens: Optional[int] = None,
+    json_mode: bool = False,
+) -> Dict:
+    """One deterministic Ollama /api/chat call for experiments.
+
+    Returns {"text", "model", "prompt_tokens", "completion_tokens",
+    "llm_ms" (Ollama's own total_duration), "wall_ms", "options"}.
+    Token counts come from Ollama (prompt_eval_count, eval_count) and are
+    None if the server does not report them.
+    """
+    model = model or settings.ollama_model
+    options = {
+        "temperature": settings.llm_temperature if temperature is None else temperature,
+        "seed": settings.llm_seed if seed is None else seed,
+        "num_predict": max_tokens or settings.ollama_max_tokens,
+    }
+    messages = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+    payload = {"model": model, "messages": messages, "stream": False, "options": options}
+    if json_mode:
+        payload["format"] = "json"
+
+    base = settings.ollama_base_url.rstrip("/")
+    if base.endswith("/v1"):
+        base = base[:-3]
+    start = time.perf_counter()
+    with httpx.Client(timeout=600.0, trust_env=False) as client:
+        response = client.post(f"{base}/api/chat", json=payload)
+    response.raise_for_status()
+    data = response.json()
+    wall_ms = (time.perf_counter() - start) * 1000
+    total_ns = data.get("total_duration")
+    return {
+        "text": (data.get("message") or {}).get("content", ""),
+        "model": model,
+        "prompt_tokens": data.get("prompt_eval_count"),
+        "completion_tokens": data.get("eval_count"),
+        "llm_ms": total_ns / 1e6 if total_ns else None,
+        "wall_ms": round(wall_ms, 1),
+        "options": options,
+    }
+
 
 def get_chat_response(
     history: List[Dict[str, str]],
