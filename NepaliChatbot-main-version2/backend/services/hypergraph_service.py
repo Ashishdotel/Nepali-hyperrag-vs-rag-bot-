@@ -1,233 +1,211 @@
-"""Build, store, and search the HyperNepaliRAG knowledge graph.
+"""Build, store, and search the HyperNepaliRAG hypergraph.
 
-Entity extraction here is a simple starting point. For research experiments,
-replace it with a tested multilingual NER method and evaluate its errors.
+Structure
+    node        one entity, keyed by its canonical name (see
+                entity_extraction.canonical_key), with a display label,
+                aliases and the documents that mention it.
+    hyperedge   one fact (LLM extractor) or one sentence (gazetteer / basic
+                extractor) that links ALL the entities it names, so it can
+                join more than two nodes. Each edge keeps its source chunk,
+                document id, page and the exact supporting sentence.
+                kind = "fact"          relation stated in the text, evidence
+                                       sentence verified in the chunk
+                kind = "cooccurrence"  entities named in the same sentence;
+                                       not a claimed semantic relation
+    chunk       the source passages, so retrieval can return the same
+                passage units as conventional RAG.
+
+Retrieval (search)
+    1. Seed facts: cosine similarity between the query and each edge, plus
+       a bonus for entities named in the query (weighted by rarity).
+    2. Expansion: follow shared entities from the seeds for `hops` steps.
+       Each entity counts 1 / (1 + ln(degree)), so a hub such as नेपाल adds
+       little; neighbours are also weighted by their similarity to the query.
+    3. Passages: edges are grouped by source chunk; a chunk scores as its
+       best edge, seeds rank before expansions, and the top `passages`
+       chunks are returned with the facts that selected them.
 """
 
 import json
 import math
 import os
-import re
 from collections import Counter, defaultdict
-from typing import Dict, List, Optional, Set
+from typing import Callable, Dict, Iterable, List, Optional, Set
 
 import numpy as np
 
+from backend.services import entity_extraction as ee
+from backend.services.nepali_text import tokenize as _tokenize
 
-# Configuration
+DEFAULT_GRAPH_PATH = os.path.join("data", "hypergraph", "hypergraph.json")
 
-DEFAULT_GRAPH_PATH = os.path.join(
-    "data",
-    "hypergraph",
-    "hypergraph.json"
-)
-
-# Add names that actually appear in your document collection.
-KNOWN_ENTITIES = [
-    "काठमाडौं",
-    "काठमाडौँ",
-    "नेपाल",
-    "बागमती प्रदेश",
-    "पोखरा",
-    "लुम्बिनी प्रदेश",
-    "Kathmandu",
-    "Nepal",
-    "Bagmati Province",
-    "Pokhara",
-    "Lumbini Province",
-]
-
-# Map alternate spellings to one name.
-ENTITY_ALIASES = {
-    "काठमाडौँ": "काठमाडौं",
-    "Kathmandu": "Kathmandu",
-}
-
-# Split Devanagari words, English words, and numbers.
-TOKEN_PATTERN = re.compile(
-    r"[\u0900-\u097F]+|[A-Za-z][A-Za-z0-9_-]*|\d+"
-)
-
-# A rough way to pick up English names; it can also catch false positives.
-ENGLISH_ENTITY_PATTERN = re.compile(
-    r"\b(?:[A-Z][a-z]+(?:[-'][A-Z]?[a-z]+)*"
-    r"(?:\s+[A-Z][a-z]+(?:[-'][A-Z]?[a-z]+)*)*)\b"
-)
-
+# Kept for code and tests that imported them from here.
+KNOWN_ENTITIES = ee.KNOWN_ENTITIES
+ENTITY_ALIASES = ee.ENTITY_ALIASES
 STOPWORDS = {
-    "the", "a", "an", "is", "are", "was", "were",
-    "what", "who", "where", "when", "why", "how",
-    "and", "or", "of", "in", "on", "at", "to",
-    "for", "with", "about", "tell", "me", "please",
-    "this", "that", "which", "does", "do", "can",
+    "the", "a", "an", "is", "are", "was", "were", "what", "who", "where", "when", "why",
+    "how", "and", "or", "of", "in", "on", "at", "to", "for", "with", "about", "tell", "me",
+    "please", "this", "that", "which", "does", "do", "can",
+    "के", "को", "का", "की", "हो", "छ", "र", "मा", "ले", "लाई", "कुन", "कति", "कहाँ", "कसले",
 }
 
-
-# Text helpers
 
 def tokenize(text: str) -> List[str]:
-    """Tokenize English and Devanagari text."""
-    return [
-        token.casefold()
-        for token in TOKEN_PATTERN.findall(text or "")
-        if token.strip()
-    ]
-
-
-def canonicalize_entity(entity: str) -> str:
-    """Normalize known entity aliases."""
-    entity = entity.strip()
-    return ENTITY_ALIASES.get(
-        entity,
-        ENTITY_ALIASES.get(entity.casefold(), entity)
-    )
+    return _tokenize(text)
 
 
 def extract_entities(text: str) -> List[str]:
-    """
-    Extract candidate entities using:
-      - A configurable list of known Nepali and English entities.
-      - A simple English proper-name pattern.
-
-    This is a baseline heuristic, not a full NER model.
-    """
-    candidates: Set[str] = set()
-
-    # Check for names from the configured list.
-    for entity in KNOWN_ENTITIES:
-        if entity.casefold() in text.casefold():
-            candidates.add(canonicalize_entity(entity))
-
-    # Pick up possible English names not in the list.
-    for match in ENGLISH_ENTITY_PATTERN.findall(text):
-        entity = canonicalize_entity(match)
-
-        # Ignore common words that often start a sentence.
-        if entity.casefold() not in {
-            "the", "what", "where", "when", "this", "that",
-            "it", "he", "she", "they", "there", "these", "those",
-            "who", "why", "how", "which", "a", "an", "in", "on",
-        } and len(entity) > 2:
-            candidates.add(entity)
-
-    return sorted(candidates, key=str.casefold)
+    """Baseline extractor, unchanged (see entity_extraction.extract_entities_basic)."""
+    return ee.extract_entities_basic(text)
 
 
-# Hypergraph storage
+def chunk_key(chunk: Dict) -> str:
+    return f"{chunk.get('source')}#{chunk.get('chunk_index')}"
+
 
 class HyperGraphService:
-    """Store entities, the passages connecting them, and source details."""
+    """Entities, fact hyperedges and their source passages."""
 
-    def __init__(self, graph_path: str = DEFAULT_GRAPH_PATH):
-        self.graph_path = graph_path
+    def __init__(self, graph_path: Optional[str] = None):
+        self.graph_path = graph_path or DEFAULT_GRAPH_PATH
         self.nodes: Dict[str, Dict] = {}
         self.hyperedges: List[Dict] = []
+        self.chunks: Dict[str, Dict] = {}
+        self.build_stats: Dict = {}
         self._next_edge_id = 1
-        # One L2-normalised embedding per hyperedge, same order as
-        # self.hyperedges. None means "not built yet / out of date".
         self.edge_vectors: Optional[np.ndarray] = None
+        self._node_to_edges: Optional[Dict[str, List[int]]] = None
+        self._chunk_to_edges: Optional[Dict[str, List[int]]] = None
 
     @property
     def vectors_path(self) -> str:
         return os.path.splitext(self.graph_path)[0] + "_vectors.npy"
+
+    # ------------------------------------------------------------------ build
 
     def add_document_chunks(
         self,
         chunks: List[Dict],
         replace: bool = False,
         vectors: Optional[np.ndarray] = None,
+        extractor: str = "gazetteer",
+        embed_fn: Optional[Callable[[List[str]], np.ndarray]] = None,
+        generate_fn: Optional[Callable[..., Dict]] = None,
+        llm_model: str = "",
+        cache_path: Optional[str] = None,
+        gazetteer: Optional[ee.Gazetteer] = None,
+        link_topic: bool = True,
+        progress: Optional[Callable[[int, int], None]] = None,
     ) -> Dict:
-        """Add passages to the graph. Use replace=True for a full rebuild.
+        """Extract entities and facts from chunks and add them to the graph.
 
-        vectors: optional embeddings, one row per chunk (same order as
-        `chunks`). Reusing the vectors already computed for FAISS means the
-        hypergraph needs no extra embedding calls.
+        extractor   "basic" | "gazetteer" | "llm"
+        vectors     chunk embeddings (same order as chunks). Used for an
+                    edge when embed_fn is not given, so no extra embedding
+                    calls are needed.
+        embed_fn    embeds edge texts (fact statements / sentences); this
+                    is the fact-level setting used by experiments.
+        generate_fn LLM call for the "llm" extractor (llm.generate).
         """
         if replace:
             self.nodes.clear()
             self.hyperedges.clear()
+            self.chunks.clear()
             self._next_edge_id = 1
             self.edge_vectors = None
+            self.build_stats = {}
+        if extractor == "llm" and generate_fn is None:
+            raise ValueError("the llm extractor needs generate_fn")
+        if gazetteer is None and extractor != "basic":
+            gazetteer = ee.Gazetteer.from_chunks(list(self.chunks.values()) + list(chunks))
+        cache = ee.ExtractionCache(cache_path) if extractor == "llm" else None
 
-        added_edges = 0
-        new_vecs: List[np.ndarray] = []
-        had_vectors = self.edge_vectors is not None or not self.hyperedges
-
-        for idx, chunk in enumerate(chunks):
+        totals: Counter = Counter()
+        new_edges: List[Dict] = []
+        edge_chunk_rows: List[int] = []
+        for row, chunk in enumerate(chunks):
             text = (chunk.get("text") or "").strip()
-
             if not text:
                 continue
+            key = chunk_key(chunk)
+            self.chunks[key] = {k: chunk.get(k) for k in
+                                ("text", "doc_id", "title", "source", "page", "chunk_index")}
+            if extractor == "llm":
+                edges, stats = ee.extract_llm(chunk, gazetteer, generate_fn, cache, llm_model)
+                stats = {k: v for k, v in stats.items() if k != "error"}
+            elif extractor == "basic":
+                edges, stats = ee.extract_cooccurrence(chunk, None, "basic", link_topic=False)
+            else:
+                edges, stats = ee.extract_cooccurrence(chunk, gazetteer, "gazetteer", link_topic)
+                # English proper names in PDFs that the gazetteer does not know
+                for edge in edges:
+                    extra = [gazetteer.resolve(n) or ee.canonical_key(n)
+                             for n in ee.extract_entities_basic(edge["evidence"])]
+                    edge["nodes"] = sorted(set(edge["nodes"]) | set(extra))
+            totals.update({k: v for k, v in stats.items() if isinstance(v, (int, float))})
+            totals["chunks"] += 1
+            if not edges:
+                totals["chunks_without_entities"] += 1
+            for edge in edges:
+                edge.update({"source": chunk.get("source", "unknown"), "doc_id": chunk.get("doc_id"),
+                             "title": chunk.get("title"), "page": chunk.get("page"),
+                             "chunk_index": chunk.get("chunk_index"), "chunk_key": key})
+                new_edges.append(edge)
+                edge_chunk_rows.append(row)
+            if progress:
+                progress(row + 1, len(chunks))
 
-            source = chunk.get("source", "unknown")
-            page = chunk.get("page")
-            chunk_index = chunk.get("chunk_index")
-
-            entities = extract_entities(text)
-
-            # Passages without any detected entities cannot form an edge.
-            if not entities:
-                continue
-
-            node_ids = []
-
-            for entity in entities:
-                if entity not in self.nodes:
-                    self.nodes[entity] = {
-                        "id": entity,
-                        "label": entity,
-                        "sources": [],
-                    }
-
-                node_ids.append(entity)
-
-                source_ref = {
-                    "source": source,
-                    "page": page,
-                    "chunk_index": chunk_index,
-                }
-
-                if source_ref not in self.nodes[entity]["sources"]:
-                    self.nodes[entity]["sources"].append(source_ref)
-
-            # Keep the passage with its entities so retrieval can return context.
-            edge = {
-                "id": f"he_{self._next_edge_id}",
-                "nodes": node_ids,
-                "text": text,
-                "source": source,
-                "page": page,
-                "chunk_index": chunk_index,
-            }
-
-            self.hyperedges.append(edge)
+        # Nodes
+        for edge in new_edges:
+            edge["id"] = f"he_{self._next_edge_id}"
             self._next_edge_id += 1
-            added_edges += 1
-            if vectors is not None:
-                new_vecs.append(np.asarray(vectors[idx], dtype=np.float32))
+            for node in edge["nodes"]:
+                entry = self.nodes.setdefault(node, {
+                    "id": node,
+                    "label": gazetteer.label(node) if gazetteer else node,
+                    "doc_ids": [],
+                    "sources": [],
+                })
+                if edge["doc_id"] and edge["doc_id"] not in entry["doc_ids"]:
+                    entry["doc_ids"].append(edge["doc_id"])
+                ref = {"source": edge["source"], "page": edge["page"], "chunk_index": edge["chunk_index"]}
+                if ref not in entry["sources"]:
+                    entry["sources"].append(ref)
 
-        # Keep edge_vectors aligned with hyperedges; otherwise mark stale.
-        if vectors is not None and had_vectors and len(new_vecs) == added_edges:
-            block = np.vstack(new_vecs) if new_vecs else np.zeros((0, vectors.shape[1]), np.float32)
-            norms = np.linalg.norm(block, axis=1, keepdims=True)
-            block = block / np.clip(norms, 1e-12, None)
-            self.edge_vectors = (
-                block if self.edge_vectors is None
-                else np.vstack([self.edge_vectors, block])
-            )
-        elif added_edges:
+        # Edge vectors, kept aligned with self.hyperedges
+        had_vectors = self.edge_vectors is not None or not self.hyperedges
+        block = None
+        if new_edges and embed_fn is not None:
+            block = np.asarray(embed_fn([e["text"] for e in new_edges]), dtype=np.float32)
+        elif new_edges and vectors is not None:
+            block = np.asarray(vectors, dtype=np.float32)[edge_chunk_rows]
+        self.hyperedges.extend(new_edges)
+        if block is not None and had_vectors:
+            block = block / np.clip(np.linalg.norm(block, axis=1, keepdims=True), 1e-12, None)
+            self.edge_vectors = block if self.edge_vectors is None else np.vstack([self.edge_vectors, block])
+        elif new_edges:
             self.edge_vectors = None
+        self._node_to_edges = None
 
+        stats = dict(totals)
+        stats["extractor"] = extractor
+        stats["edges_added"] = len(new_edges)
+        for k, v in stats.items():
+            if isinstance(v, (int, float)) and k != "extractor":
+                self.build_stats[k] = self.build_stats.get(k, 0) + v
+        self.build_stats["extractor"] = extractor
         return {
             "nodes_added_or_seen": len(self.nodes),
-            "hyperedges_added": added_edges,
+            "hyperedges_added": len(new_edges),
             "total_hyperedges": len(self.hyperedges),
+            **stats,
         }
 
     def remove_source(self, source: str) -> int:
-        """Drop every hyperedge of one source and nodes left without edges."""
+        """Drop every hyperedge and chunk of one source, and nodes left without edges."""
         keep = [i for i, e in enumerate(self.hyperedges) if e.get("source") != source]
         removed = len(self.hyperedges) - len(keep)
+        self.chunks = {k: c for k, c in self.chunks.items() if c.get("source") != source}
         if not removed:
             return 0
         if self.edge_vectors is not None and len(self.edge_vectors) == len(self.hyperedges):
@@ -239,235 +217,293 @@ class HyperGraphService:
         self.nodes = {k: v for k, v in self.nodes.items() if k in used}
         for node in self.nodes.values():
             node["sources"] = [s for s in node.get("sources", []) if s.get("source") != source]
+        self._node_to_edges = None
         return removed
 
-    def save(self) -> None:
-        """Save the graph to disk."""
-        os.makedirs(
-            os.path.dirname(self.graph_path) or ".",
-            exist_ok=True
-        )
+    # ------------------------------------------------------------ persistence
 
+    def save(self) -> None:
+        os.makedirs(os.path.dirname(self.graph_path) or ".", exist_ok=True)
         data = {
+            "format": "hypernepalirag-graph-v2",
             "nodes": self.nodes,
             "hyperedges": self.hyperedges,
+            "chunks": self.chunks,
             "next_edge_id": self._next_edge_id,
+            "build_stats": self.build_stats,
         }
-
-        with open(self.graph_path, "w", encoding="utf-8") as file:
-            json.dump(data, file, ensure_ascii=False, indent=2)
-
-        if (
-            self.edge_vectors is not None
-            and len(self.edge_vectors) == len(self.hyperedges)
-        ):
+        with open(self.graph_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        if self.edge_vectors is not None and len(self.edge_vectors) == len(self.hyperedges):
             np.save(self.vectors_path, self.edge_vectors)
         elif os.path.exists(self.vectors_path):
             os.remove(self.vectors_path)  # stale vectors must not be reused
 
     def load(self) -> None:
-        """Load a saved graph."""
         if not os.path.exists(self.graph_path):
-            raise FileNotFoundError(
-                f"Hypergraph not found: {self.graph_path}"
-            )
-
-        with open(self.graph_path, "r", encoding="utf-8") as file:
-            data = json.load(file)
-
+            raise FileNotFoundError(f"Hypergraph not found: {self.graph_path}")
+        with open(self.graph_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
         self.nodes = data.get("nodes", {})
         self.hyperedges = data.get("hyperedges", [])
-        self._next_edge_id = data.get(
-            "next_edge_id",
-            len(self.hyperedges) + 1
-        )
-
+        self.chunks = data.get("chunks", {})
+        self.build_stats = data.get("build_stats", {})
+        self._next_edge_id = data.get("next_edge_id", len(self.hyperedges) + 1)
+        # Graphs saved by the old version: one edge per chunk, no chunk table.
+        for e in self.hyperedges:
+            e.setdefault("kind", "cooccurrence")
+            e.setdefault("evidence", e.get("text", ""))
+            e.setdefault("chunk_key", f"{e.get('source')}#{e.get('chunk_index')}")
+            self.chunks.setdefault(e["chunk_key"], {
+                "text": e.get("text", ""), "doc_id": e.get("doc_id"), "title": e.get("title"),
+                "source": e.get("source"), "page": e.get("page"), "chunk_index": e.get("chunk_index")})
         self.edge_vectors = None
         if os.path.exists(self.vectors_path):
             vecs = np.load(self.vectors_path)
             if len(vecs) == len(self.hyperedges):
                 self.edge_vectors = vecs.astype(np.float32)
+        self._node_to_edges = None
 
-# Retrieval
+    # -------------------------------------------------------------- statistics
 
-    def retrieve(
-        self,
-        query: str,
-        top_k: int = 5
-    ) -> List[Dict]:
-        """Rank passages by word overlap and matching entities.
+    def stats(self) -> Dict:
+        """Graph statistics for index_stats.json and the thesis."""
+        n_edges = len(self.hyperedges)
+        sizes = [len(e["nodes"]) for e in self.hyperedges]
+        linked = {n for e in self.hyperedges if len(e["nodes"]) > 1 for n in e["nodes"]}
+        degrees = Counter(n for e in self.hyperedges for n in e["nodes"])
+        return {
+            "nodes": len(self.nodes),
+            "hyperedges": n_edges,
+            "fact_edges": sum(1 for e in self.hyperedges if e.get("kind") == "fact"),
+            "cooccurrence_edges": sum(1 for e in self.hyperedges if e.get("kind") == "cooccurrence"),
+            "chunks": len(self.chunks),
+            "chunks_without_edges": len(set(self.chunks) - {e["chunk_key"] for e in self.hyperedges}),
+            "isolated_nodes": len(set(self.nodes) - linked),
+            "avg_entities_per_hyperedge": round(sum(sizes) / n_edges, 3) if n_edges else 0.0,
+            "max_node_degree": max(degrees.values()) if degrees else 0,
+            "top_hubs": [[self.nodes.get(n, {}).get("label", n), d] for n, d in degrees.most_common(10)],
+            "relations": dict(Counter(e.get("relation") for e in self.hyperedges
+                                      if e.get("relation")).most_common(15)),
+            "build": self.build_stats,
+        }
 
-        This version uses lexical matching only; it does not use embeddings
-        or follow connections across multiple hyperedges.
-        """
+    # ---------------------------------------------------------------- helpers
+
+    def _index(self) -> Dict[str, List[int]]:
+        if self._node_to_edges is None:
+            m: Dict[str, List[int]] = defaultdict(list)
+            c: Dict[str, List[int]] = defaultdict(list)
+            for i, e in enumerate(self.hyperedges):
+                for n in e["nodes"]:
+                    m[n].append(i)
+                c[e.get("chunk_key")].append(i)
+            self._node_to_edges, self._chunk_to_edges = m, c
+        return self._node_to_edges
+
+    def _edges_of_chunk(self, key: str) -> List[int]:
+        self._index()
+        return self._chunk_to_edges.get(key, [])
+
+    def _degree_weight(self, node: str) -> float:
+        degree = len(self._index().get(node, ()))
+        return 1.0 / (1.0 + math.log(max(degree, 1)))
+
+    def query_entities(self, query: str, gazetteer: Optional[ee.Gazetteer] = None) -> List[str]:
+        """Graph nodes named in the query (suffix-aware, alias-aware)."""
+        if gazetteer is None:
+            gazetteer = ee.Gazetteer()
+            for key, node in self.nodes.items():
+                gazetteer.add(node.get("label", key))
+        found = set(gazetteer.find(query))
+        for name in ee.extract_entities_basic(query):
+            found.add(gazetteer.resolve(name) or ee.canonical_key(name))
+        return sorted(n for n in found if n in self.nodes)
+
+    def _edge_result(self, i: int, score: float, **extra) -> Dict:
+        e = self.hyperedges[i]
+        out = {
+            "score": round(float(score), 4),
+            "text": e["text"],
+            "entities": [self.nodes.get(n, {}).get("label", n) for n in e["nodes"]],
+            "nodes": e["nodes"],
+            "kind": e.get("kind"),
+            "relation": e.get("relation"),
+            "evidence": e.get("evidence"),
+            "source": e.get("source"),
+            "doc_id": e.get("doc_id"),
+            "title": e.get("title"),
+            "page": e.get("page"),
+            "chunk_index": e.get("chunk_index"),
+            "chunk_key": e.get("chunk_key"),
+            "hyperedge_id": e["id"],
+        }
+        out.update(extra)
+        return out
+
+    # ------------------------------------------------------------- retrieval
+
+    def retrieve(self, query: str, top_k: int = 5) -> List[Dict]:
+        """Lexical fallback: word overlap plus matching entities (no embeddings)."""
         if not query.strip() or top_k <= 0:
             return []
-
-        query_tokens = {
-            token for token in tokenize(query)
-            if token not in STOPWORDS and len(token) > 1
-        }
-
-        query_entities = set(extract_entities(query))
+        q_tokens = {t for t in tokenize(query) if t not in STOPWORDS and len(t) > 1}
+        q_nodes = set(self.query_entities(query))
         results = []
-
-        for edge in self.hyperedges:
-            edge_tokens = {
-                token for token in tokenize(edge["text"])
-                if token not in STOPWORDS and len(token) > 1
-            }
-
-            # Check which words from the question appear in this passage.
-            token_overlap = query_tokens & edge_tokens
-
-            # Give extra weight to entities named in the question.
-            edge_entities = set(edge["nodes"])
-            entity_overlap = query_entities & edge_entities
-
-            # Include known names even if entity extraction missed the node.
-            matched_known_entities = {
-                entity
-                for entity in KNOWN_ENTITIES
-                if entity.casefold() in edge["text"].casefold()
-                and entity in query_entities
-            }
-
-            # Use a proportion so longer questions do not automatically score higher.
-            lexical_score = (
-                len(token_overlap) / len(query_tokens)
-                if query_tokens else 0.0
-            )
-
-            entity_score = len(
-                entity_overlap | matched_known_entities
-            )
-
-            score = lexical_score + (2.0 * entity_score)
-
-            if score <= 0:
-                continue
-
-            results.append({
-                "score": round(score, 4),
-                "text": edge["text"],
-                "entities": edge["nodes"],
-                "source": edge["source"],
-                "page": edge["page"],
-                "chunk_index": edge["chunk_index"],
-                "hyperedge_id": edge["id"],
-            })
-
-        results.sort(
-            key=lambda item: item["score"],
-            reverse=True
-        )
-
+        for i, e in enumerate(self.hyperedges):
+            e_tokens = {t for t in tokenize(e["text"]) if t not in STOPWORDS and len(t) > 1}
+            lexical = len(q_tokens & e_tokens) / len(q_tokens) if q_tokens else 0.0
+            entity = sum(self._degree_weight(n) for n in q_nodes & set(e["nodes"]))
+            score = lexical + 2.0 * entity
+            if score > 0:
+                results.append(self._edge_result(i, score))
+        results.sort(key=lambda r: r["score"], reverse=True)
         return results[:top_k]
 
-    # NEW: vector retrieval over hyperedges
-
-    def _edge_result(self, edge: Dict, score: float, **extra) -> Dict:
-        result = {
-            "score": round(float(score), 4),
-            "text": edge["text"],
-            "entities": edge["nodes"],
-            "source": edge["source"],
-            "page": edge["page"],
-            "chunk_index": edge["chunk_index"],
-            "hyperedge_id": edge["id"],
-        }
-        result.update(extra)
-        return result
-
-    def retrieve_vector(self, query_vector: np.ndarray, top_k: int = 5) -> List[Dict]:
-        """Cosine-similarity search over hyperedge embeddings.
-
-        query_vector must come from the SAME embedding model as the edges.
-        """
-        if self.edge_vectors is None or not len(self.hyperedges) or top_k <= 0:
+    def retrieve_vector(self, query_vector: np.ndarray, top_k: int = 5,
+                        query_nodes: Iterable[str] = (), entity_weight: float = 0.0) -> List[Dict]:
+        """Cosine similarity over edge embeddings, plus an optional entity bonus."""
+        if self.edge_vectors is None or not self.hyperedges or top_k <= 0:
             return []
         q = np.asarray(query_vector, dtype=np.float32).reshape(-1)
         q = q / max(float(np.linalg.norm(q)), 1e-12)
         sims = self.edge_vectors @ q
-        order = np.argsort(-sims)[:top_k]
-        return [self._edge_result(self.hyperedges[i], sims[i]) for i in order]
+        scores = sims.copy()
+        q_nodes = set(query_nodes)
+        if entity_weight and q_nodes:
+            idx = self._index()
+            for n in q_nodes:
+                w = entity_weight * self._degree_weight(n)
+                for i in idx.get(n, ()):
+                    scores[i] += w
+        order = np.argsort(-scores, kind="stable")[:top_k]
+        return [self._edge_result(int(i), scores[i], similarity=round(float(sims[i]), 4),
+                                  matched_entities=sorted(q_nodes & set(self.hyperedges[int(i)]["nodes"])))
+                for i in order]
 
-    # NEW: multi-hop expansion through shared entities
+    def expand(self, seed_results: List[Dict], hops: int = 1, limit: int = 2,
+               query_vector: Optional[np.ndarray] = None) -> List[Dict]:
+        """Follow shared entities from the seeds to neighbouring hyperedges.
 
-    def expand(
-        self,
-        seed_results: List[Dict],
-        hops: int = 1,
-        limit: int = 2,
-    ) -> List[Dict]:
-        """Follow shared entities from the seed hyperedges to neighbouring ones.
-
-        Neighbours are ranked by how many seed entities they share, with each
-        entity down-weighted by how many hyperedges it appears in, so a hub
-        such as "Nepal" does not flood the context.
+        A neighbour scores the sum of 1 / (1 + ln(degree)) over the entities
+        it shares with the frontier; with query_vector the score is scaled
+        by (1 + cosine similarity to the query) so off-topic neighbours of a
+        hub rank lower.
         """
         if not seed_results or hops <= 0 or limit <= 0:
             return []
-
-        by_id = {e["id"]: e for e in self.hyperedges}
-        node_to_edges = defaultdict(list)
-        for edge in self.hyperedges:
-            for node in edge["nodes"]:
-                node_to_edges[node].append(edge["id"])
-
-        seen_ids = {r["hyperedge_id"] for r in seed_results}
-        frontier_entities: Set[str] = set()
+        id_to_i = {e["id"]: i for i, e in enumerate(self.hyperedges)}
+        idx = self._index()
+        sims = None
+        if query_vector is not None and self.edge_vectors is not None:
+            q = np.asarray(query_vector, dtype=np.float32).reshape(-1)
+            sims = self.edge_vectors @ (q / max(float(np.linalg.norm(q)), 1e-12))
+        seen = {r["hyperedge_id"] for r in seed_results}
+        seen_chunks = {r.get("chunk_key") for r in seed_results}
+        # The whole seed passage goes into the prompt, so every entity it
+        # names (not only those of the matching sentence) can be followed.
+        frontier: Set[str] = set()
         for r in seed_results:
-            frontier_entities |= set(r["entities"])
+            frontier |= set(r.get("nodes") or self.hyperedges[id_to_i[r["hyperedge_id"]]]["nodes"])
+        for key in seen_chunks:
+            for i in self._edges_of_chunk(key):
+                frontier |= set(self.hyperedges[i]["nodes"])
+                seen.add(self.hyperedges[i]["id"])
 
         expanded: List[Dict] = []
         for hop in range(1, hops + 1):
             scores: Counter = Counter()
-            via: Dict[str, Set[str]] = defaultdict(set)
-            for entity in frontier_entities:
-                degree = len(node_to_edges.get(entity, []))
-                weight = 1.0 / (1.0 + math.log(max(degree, 1)))
-                for edge_id in node_to_edges.get(entity, []):
-                    if edge_id not in seen_ids:
-                        scores[edge_id] += weight
-                        via[edge_id].add(entity)
-
+            via: Dict[int, Set[str]] = defaultdict(set)
+            for node in frontier:
+                w = self._degree_weight(node)
+                for i in idx.get(node, ()):
+                    if self.hyperedges[i]["id"] not in seen:
+                        scores[i] += w
+                        via[i].add(node)
+            if sims is not None:
+                for i in list(scores):
+                    scores[i] *= 1.0 + float(sims[i])
             ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
-            new_entities: Set[str] = set()
-            for edge_id, score in ranked[:limit]:
-                edge = by_id[edge_id]
+            new_frontier: Set[str] = set()
+            for i, score in ranked:
+                if len(expanded) >= limit:
+                    break
+                e = self.hyperedges[i]
+                seen.add(e["id"])
+                if e.get("chunk_key") in seen_chunks:
+                    continue  # same passage already selected
+                seen_chunks.add(e.get("chunk_key"))
+                for j in self._edges_of_chunk(e.get("chunk_key")):  # the whole new passage
+                    new_frontier |= set(self.hyperedges[j]["nodes"])
+                    seen.add(self.hyperedges[j]["id"])
                 expanded.append(self._edge_result(
-                    edge,
-                    score / (hop + 1),
-                    expanded=True,
-                    hop=hop,
-                    via=sorted(via[edge_id]),
-                ))
-                seen_ids.add(edge_id)
-                new_entities |= set(edge["nodes"])
-            frontier_entities = new_entities
-            if not frontier_entities or len(expanded) >= limit:
+                    i, score / (hop + 1), expanded=True, hop=hop,
+                    via=[self.nodes.get(n, {}).get("label", n) for n in sorted(via[i])]))
+                new_frontier |= set(e["nodes"])
+            frontier = new_frontier - frontier
+            if not frontier or len(expanded) >= limit:
                 break
-
         return expanded[:limit]
 
-    def format_context(
-        self,
-        results: List[Dict]
-    ) -> str:
-        """Format retrieved passages and their sources for the LLM."""
+    def search(self, query: str, query_vector: Optional[np.ndarray] = None, seed_k: int = 4,
+               hops: int = 1, expand_limit: int = 2, passages: Optional[int] = None,
+               entity_weight: float = 0.3) -> List[Dict]:
+        """Hypergraph retrieval returning passages (chunks), best first.
+
+        Seeds are the top `seed_k` edges by similarity + entity bonus.
+        Expansion adds up to `expand_limit` edges from other passages.
+        The result holds at most `passages` chunks (default seed_k +
+        expand_limit), each with the facts that selected it, "rank",
+        "retriever": "hypergraph", "expanded", "hop" and "via".
+        """
+        passages = passages or (seed_k + expand_limit)
+        q_nodes = self.query_entities(query)
+        if query_vector is not None and self.edge_vectors is not None:
+            # take more edges than needed: several may come from one chunk
+            seeds_all = self.retrieve_vector(query_vector, top_k=max(seed_k * 4, seed_k),
+                                             query_nodes=q_nodes, entity_weight=entity_weight)
+        else:
+            seeds_all = self.retrieve(query, top_k=max(seed_k * 4, seed_k))
+        seeds, seed_chunks = [], set()
+        for r in seeds_all:
+            if r["chunk_key"] not in seed_chunks:
+                seed_chunks.add(r["chunk_key"])
+                seeds.append(r)
+            if len(seeds) >= seed_k:
+                break
+        expanded = self.expand(seeds, hops=hops, limit=expand_limit, query_vector=query_vector)
+
+        results: List[Dict] = []
+        by_chunk: Dict[str, Dict] = {}
+        for r in seeds + expanded:
+            key = r["chunk_key"]
+            if key not in by_chunk:
+                chunk = dict(self.chunks.get(key) or {"text": r["evidence"]})
+                chunk.update({"score": r["score"], "retriever": "hypergraph",
+                              "expanded": bool(r.get("expanded")), "hop": r.get("hop", 0),
+                              "via": r.get("via", []), "facts": [], "chunk_key": key,
+                              "query_entities": [self.nodes[n]["label"] for n in q_nodes]})
+                by_chunk[key] = chunk
+                results.append(chunk)
+            by_chunk[key]["facts"].append({k: r.get(k) for k in
+                                           ("hyperedge_id", "kind", "relation", "text", "entities", "score")})
+        results = results[:passages]
+        for rank, r in enumerate(results, start=1):
+            r["rank"] = rank
+        return results
+
+    # ---------------------------------------------------------------- context
+
+    def format_context(self, results: List[Dict]) -> str:
         if not results:
             return ""
-
         sections = []
-
         for index, result in enumerate(results, start=1):
             sections.append(
                 f"[Knowledge {index}]\n"
-                f"Entities: {', '.join(result['entities'])}\n"
-                f"Source: {result['source']}\n"
-                f"Page: {result['page']}\n"
-                f"Content: {result['text']}"
+                f"Entities: {', '.join(result.get('entities', []))}\n"
+                f"Source: {result.get('source')}\n"
+                f"Page: {result.get('page')}\n"
+                f"Content: {result.get('text')}"
             )
-
         return "\n\n".join(sections)

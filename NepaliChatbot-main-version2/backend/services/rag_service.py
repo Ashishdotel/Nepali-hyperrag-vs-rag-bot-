@@ -418,6 +418,30 @@ def _graph_for(store_dir: Optional[str]) -> HyperGraphService:
     return graph
 
 
+def add_chunks_to_graph(graph: HyperGraphService, chunks: List[Dict], vectors: np.ndarray,
+                        extractor: Optional[str] = None, edge_vectors: Optional[str] = None,
+                        cache_path: Optional[str] = None, progress=None) -> Dict:
+    """Add chunks to a hypergraph with the configured extractor and edge vectors."""
+    extractor = extractor or settings.hypergraph_extractor
+    edge_vectors = edge_vectors or settings.hypergraph_edge_vectors
+    generate_fn = None
+    if extractor == "llm":
+        from backend import llm
+        generate_fn = llm.generate
+    return graph.add_document_chunks(
+        chunks,
+        vectors=vectors,
+        extractor=extractor,
+        embed_fn=embed_texts if edge_vectors == "edge" else None,
+        generate_fn=generate_fn,
+        llm_model=settings.ollama_model,
+        cache_path=cache_path or os.path.join(os.path.dirname(graph.graph_path) or ".",
+                                              "extraction_cache.jsonl"),
+        link_topic=settings.hypergraph_link_topic,
+        progress=progress,
+    )
+
+
 def _ingest_chunks(source: str, sha: str, chunks: List[Dict], extra: Dict,
                    store_dir: Optional[str], update_graph: bool) -> Dict:
     """Shared ingestion: dedupe by fingerprint, embed, index, graph, record."""
@@ -443,7 +467,7 @@ def _ingest_chunks(source: str, sha: str, chunks: List[Dict], extra: Dict,
 
     if update_graph:
         graph = _graph_for(store_dir)
-        summary = graph.add_document_chunks(chunks, vectors=vectors)
+        summary = add_chunks_to_graph(graph, chunks, vectors)
         graph.save()
         logger.info(f"Hypergraph updated: {summary}")
 
@@ -494,6 +518,7 @@ def chunk_corpus_documents(documents: List[Dict], source_name: str) -> List[Dict
                                  doc_id=doc["doc_id"], title=nepali_text.clean_text(doc.get("title")))
         for i, c in enumerate(doc_chunks):
             c["doc_chunk_index"] = i
+            c["title_en"] = doc.get("title_en") or ""
         chunks.extend(doc_chunks)
     # chunk_index must be unique within one source: it is part of the
     # (source, page, chunk_index) key used for fusion and dedupe.
