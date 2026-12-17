@@ -312,9 +312,14 @@ class HyperGraphService:
     def query_entities(self, query: str, gazetteer: Optional[ee.Gazetteer] = None) -> List[str]:
         """Graph nodes named in the query (suffix-aware, alias-aware)."""
         if gazetteer is None:
-            gazetteer = ee.Gazetteer()
-            for key, node in self.nodes.items():
-                gazetteer.add(node.get("label", key))
+            # built once per graph state; reset whenever edges change
+            if getattr(self, "_query_gazetteer", None) is None or self._node_to_edges is None:
+                g = ee.Gazetteer()
+                for key, node in self.nodes.items():
+                    g.add(node.get("label", key))
+                self._query_gazetteer = g
+                self._index()
+            gazetteer = self._query_gazetteer
         found = set(gazetteer.find(query))
         for name in ee.extract_entities_basic(query):
             found.add(gazetteer.resolve(name) or ee.canonical_key(name))

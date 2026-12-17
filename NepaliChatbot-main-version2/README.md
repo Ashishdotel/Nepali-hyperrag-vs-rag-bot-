@@ -2,7 +2,9 @@
 # Nepali Language Intelligent Chatbot
 
 > **Final Year Thesis Project**  
-> A multilingual AI chatbot with real-time language translation and document scanning, powered by **Anthropic Claude AI**.
+> A multilingual AI chatbot with real-time language translation and document scanning, powered by a local LLM through **Ollama** (`gemma3:12b`).
+>
+> **Research workflow (RAG vs HyperRAG vs Hybrid RAG):** see [docs/RESEARCH.md](docs/RESEARCH.md).
 
 ---
 
@@ -57,7 +59,7 @@ The project demonstrates the practical application of Large Language Models (LLM
 | Feature | Description |
 |---|---|
 | Text translation | Type any text and translate between 12 languages |
-| Auto language detection | Set source to "Auto-detect" — Claude identifies the language |
+| Auto language detection | Set source to "Auto-detect" — the LLM identifies the language |
 | Swap languages | One-click button to swap source and target languages |
 | Copy output | Copy translated text to clipboard |
 | Character count | Shows character count (max 5000) |
@@ -79,7 +81,8 @@ The project demonstrates the practical application of Large Language Models (LLM
 
 | Component | Technology | Purpose |
 |---|---|---|
-| **AI Model** | Anthropic Claude (claude-sonnet-4-6) | Chat, translation, image OCR |
+| **AI Model** | Ollama, `gemma3:12b` (local) | Chat, translation, image OCR (needs a vision model) |
+| **Embeddings** | Ollama, `nomic-embed-text` | RAG and hypergraph vectors |
 | **Backend** | FastAPI (Python) | REST API server |
 | **Database** | SQLite + SQLAlchemy ORM | Store sessions and messages |
 | **Authentication** | JWT via python-jose + passlib | User login (optional) |
@@ -131,7 +134,7 @@ Nepali-chatbot/
 │   │   └── logger.py               # Centralised logging configuration
 │   │
 │   ├── config.py                   # App settings loaded from .env file
-│   ├── llm.py                      # ALL Claude AI API calls (chat, translate, OCR)
+│   ├── llm.py                      # ALL Ollama calls (chat, translate, OCR, experiment generate)
 │   ├── main.py                     # FastAPI app creation and router registration
 │   ├── memory.py                   # Session memory: load/save conversation history
 │   └── rag.py                      # RAG orchestrator: check if enabled, retrieve context
@@ -168,8 +171,7 @@ Nepali-chatbot/
 ### Prerequisites
 
 - **Python 3.11** or higher — [Download Python](https://python.org)
-- **Anthropic API Key** — [Get key from console.anthropic.com](https://console.anthropic.com/settings/keys)
-- Internet connection (for Claude API calls)
+- **Ollama** running locally — [ollama.com](https://ollama.com), then `ollama pull gemma3:12b` and `ollama pull nomic-embed-text`
 
 ### Step 1 — Navigate to the project folder
 
@@ -195,24 +197,27 @@ You should see `(venv)` in your terminal prompt.
 
 ```bash
 pip install -r requirements.txt
-pip install anthropic
 ```
 
-This installs: FastAPI, Uvicorn, SQLAlchemy, pypdf, FAISS, python-jose, passlib, anthropic, and all other required packages.
+This installs: FastAPI, Uvicorn, SQLAlchemy, pypdf, FAISS, python-jose, passlib, requests, matplotlib, pytest and all other required packages.
 
 ### Step 4 — Configure the .env file
 
-Open the `.env` file and set your Anthropic API key:
+Create a `.env` file (all values have defaults; these are the common ones):
 
 ```env
 # ============================================================
 # NEPALI CHATBOT — Environment Configuration
 # ============================================================
 
-# Anthropic Claude Configuration
-ANTHROPIC_API_KEY=sk-ant-api03-your-actual-key-here
-ANTHROPIC_MODEL=claude-sonnet-4-6
-ANTHROPIC_MAX_TOKENS=1024
+# Ollama Configuration
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=gemma3:12b
+OLLAMA_MAX_TOKENS=1024
+RAG_EMBEDDING_MODEL=nomic-embed-text
+
+# Retrieval for the chatbot: chunk | hypergraph | hybrid
+RETRIEVAL_MODE=chunk
 
 # Application Configuration
 APP_NAME="Nepali Language Intelligent Chatbot"
@@ -260,7 +265,7 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 You should see output like:
 ```
 INFO  Nepali Language Intelligent Chatbot v1.0.0
-INFO  Model: claude-sonnet-4-6
+INFO  Model: gemma3:12b
 INFO  Uvicorn running on http://0.0.0.0:8000
 INFO  Application startup complete.
 ```
@@ -310,7 +315,7 @@ Complete interactive documentation is available at **http://localhost:8000/docs*
 {
   "reply": "नेपालको राजधानी काठमाडौं हो।",
   "session_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-  "model_used": "claude-sonnet-4-6",
+  "model_used": "gemma3:12b",
   "timestamp": "2025-01-01T12:00:00",
   "rag_used": false
 }
@@ -575,8 +580,8 @@ Bot:  "Good morning" को नेपाली अनुवाद "शुभ प
        │               │
        ▼               ▼
 ┌────────────┐  ┌─────────────────────┐
-│  SQLite DB │  │  Anthropic Claude   │
-│  (history) │  │  API (claude-sonnet)│
+│  SQLite DB │  │  Ollama (local LLM) │
+│  (history) │  │  gemma3:12b         │
 └────────────┘  └─────────────────────┘
        │
        ▼
@@ -605,11 +610,11 @@ chat_service.process_chat()
        │
        ├─── 3. Save user message to SQLite
        │
-       ├─── 4. Call Claude API
+       ├─── 4. Call Ollama
        │         system: "Reply in [language]"
        │         messages: [history... + augmented_user_message]
        │
-       ├─── 5. Save Claude's reply to SQLite
+       ├─── 5. Save the model's reply to SQLite
        │
        └─── 6. Return {reply, session_id, model_used, rag_used}
 ```
@@ -623,7 +628,7 @@ POST /api/translate/text  {text, source_lang, target_lang}
 llm.translate_text()
        │
        ▼
-Claude API:
+Ollama API:
   system: "You are a professional translator"
   user:   "Translate from [source] to [target]: [text]"
        │
@@ -643,7 +648,7 @@ Read file bytes → encode as base64
 llm.translate_image_document()
        │
        ▼
-Claude Vision API:
+Ollama vision model:
   [image as base64] + "Extract all text and translate to [language]"
        │
        ▼
@@ -661,16 +666,16 @@ Return both original and translated text
 
 ### backend/llm.py — AI Integration Layer
 
-This is the most important file. It is the **only** file that communicates with the Anthropic Claude API.
+This is the most important file. It is the **only** file that communicates with the Ollama API.
 
 **Key functions:**
 
 | Function | Parameters | Returns | Description |
 |---|---|---|---|
-| `get_chat_response()` | `history, user_message, language` | `str` | Sends conversation to Claude, returns reply text |
+| `get_chat_response()` | `history, user_message, language` | `str` | Sends conversation to Ollama, returns reply text |
 | `translate_text()` | `text, source_lang, target_lang` | `dict` | Translates text, returns `{translated_text, char_count}` |
 | `translate_image_document()` | `base64_image, image_mime, target_lang` | `dict` | OCR + translate image, returns `{original_text, translated_text}` |
-| `_build_system_prompt()` | `language` | `str` | Builds the system instruction telling Claude which language to use |
+| `_build_system_prompt()` | `language` | `str` | Builds the system instruction telling the model which language to use |
 
 **`LANGUAGE_NAMES` dict:** Maps language codes (`"ne"`, `"en"`, etc.) to display names used in prompts.
 
@@ -692,7 +697,7 @@ The `process_chat()` function is the heart of the chat feature:
 2. Loads the last N messages from SQLite (conversation memory)
 3. If RAG is enabled, searches FAISS for relevant document chunks
 4. Augments the user message with document context
-5. Saves user message → calls Claude → saves reply
+5. Saves user message → calls Ollama → saves reply
 6. Returns `(reply, session_id, rag_used)`
 
 ---
@@ -767,9 +772,16 @@ All configuration is stored in the `.env` file:
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `ANTHROPIC_API_KEY` | **Yes** | — | Anthropic Claude API key |
-| `ANTHROPIC_MODEL` | No | `claude-sonnet-4-6` | Claude model to use |
-| `ANTHROPIC_MAX_TOKENS` | No | `1024` | Maximum tokens per response |
+| `OLLAMA_BASE_URL` | No | `http://127.0.0.1:11434` | Ollama server |
+| `OLLAMA_MODEL` | No | `gemma3:12b` | Generation model |
+| `OLLAMA_MAX_TOKENS` | No | `1024` | Maximum tokens per response |
+| `RAG_EMBEDDING_MODEL` | No | `nomic-embed-text` | Embedding model |
+| `RETRIEVAL_MODE` | No | `chunk` | `chunk`, `hypergraph` or `hybrid` for the chatbot |
+| `RAG_CHUNK_STRATEGY` | No | `sentence` | `sentence` (danda-aware) or `token` |
+| `HYPERGRAPH_EXTRACTOR` | No | `gazetteer` | `basic`, `gazetteer` or `llm` |
+| `LLM_TEMPERATURE`, `LLM_SEED` | No | `0.0`, `42` | Used by experiments (`llm.generate`) |
+
+All research settings are listed in `backend/config.py` and explained in docs/RESEARCH.md.
 | `APP_NAME` | No | `Nepali Language Intelligent Chatbot` | Application name |
 | `APP_VERSION` | No | `1.0.0` | Version string |
 | `DEBUG` | No | `False` | Enable debug mode & hot reload |
@@ -795,8 +807,8 @@ All configuration is stored in the `.env` file:
 
 ### Key Contributions of This Thesis
 
-1. **Multilingual chatbot** for the Nepali language using state-of-the-art LLM (Claude)
-2. **Document OCR + translation** using Claude Vision multimodal capability
+1. **Multilingual chatbot** for the Nepali language using a local open LLM (gemma3:12b through Ollama)
+2. **Document OCR + translation** using an Ollama vision model
 3. **RAG implementation** allowing domain-specific knowledge to be injected into conversations
 4. **Full-stack web application** with persistent conversation history
 5. **12-language support** making the system accessible to a wide audience

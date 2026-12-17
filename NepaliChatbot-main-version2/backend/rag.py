@@ -35,7 +35,7 @@ def is_rag_enabled() -> bool:
 def retrieve_context(query: str) -> str:
     """
     Retrieves relevant document context for a query and formats it
-    as a string ready to inject into the GPT prompt.
+    as a string ready to inject into the LLM prompt.
 
     Args:
         query: User's message
