@@ -1,253 +1,288 @@
 """
 rag_service.py — RAG Ingestion & Retrieval Pipeline
 -----------------------------------------------------
-This module implements the full RAG pipeline in two stages:
+STAGE 1 — INGESTION
+  PDF file  -> extract text per page -> clean (NFC, danda) -> chunk
+  JSON corpus (evaluation/datasets/corpus.json) -> clean -> chunk
+  chunks -> embed with the Ollama embedding model -> FAISS index
 
-STAGE 1 — INGESTION (run once per document):
-  PDF file → extract text → split into chunks →
-  embed each chunk via OpenAI → store in FAISS index
+STAGE 2 — RETRIEVAL (every query)
+  query -> embed -> FAISS inner-product search (cosine, vectors are
+  L2-normalised) -> top-K chunks with source, doc_id, page and score
 
-STAGE 2 — RETRIEVAL (run on every user query):
-  User query → embed query → FAISS similarity search →
-  return top-K most relevant text chunks
+Storage
+  A "store" is one folder holding index.faiss, metadata.json (one entry per
+  vector, same order) and documents.json (one entry per ingested source).
+  The chatbot uses settings.vector_store_dir. Experiments pass their own
+  store_dir so they never touch chatbot data.
 
-Why FAISS?
-- Runs entirely locally — no external vector DB server needed
-- Fast even with thousands of chunks
-- Persists to disk as two files (index.faiss + metadata.json)
-- Ideal for a thesis project: simple, auditable, reproducible
+Chunking (settings.rag_chunk_strategy)
+  "sentence" (default): sentences split at । ॥ ? ! and ". ", packed into
+      chunks of at most rag_chunk_max_words words, with
+      rag_chunk_overlap_sentences sentences repeated between chunks. Words
+      and Devanagari characters are never cut.
+  "token": the original fixed tiktoken windows, kept for ablations. Chunk
+      edges are trimmed so no half Devanagari character is kept.
 
-Why text-embedding-3-small?
-- Cheapest OpenAI embedding model
-- 1536-dimensional vectors
-- Excellent performance on multilingual text including Nepali
-
-Chunking strategy:
-- Fixed-size token windows with overlap
-- Overlap prevents losing context at chunk boundaries
-  (e.g. a sentence that spans two chunks is partially in both)
+Duplicates
+  Each source is fingerprinted (SHA-256 of its cleaned text). Ingesting the
+  same content again is skipped. Ingesting changed content under the same
+  name replaces the old vectors (the flat index is rebuilt without them).
 """
 
-import os
+import hashlib
 import json
+import os
 import time
-import numpy as np
+from typing import Dict, List, Optional, Tuple
+
 import faiss
-import tiktoken
+import numpy as np
 from pypdf import PdfReader
-from typing import List, Dict, Tuple, Optional
 
 from backend.config import settings
-from backend.utils.logger import get_logger
+from backend.services import nepali_text
 from backend.services.hypergraph_service import HyperGraphService
+from backend.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-# RAG embeddings still use OpenAI text-embedding model if available.
-# If no OpenAI key is configured, RAG is disabled gracefully.
-try:
-    from openai import OpenAI as _OpenAI
-    _openai_key = getattr(settings, "openai_api_key", None)
-    client = _OpenAI(api_key=_openai_key) if _openai_key else None
-except Exception:
-    client = None
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
-FAISS_INDEX_PATH    = os.path.join(settings.vector_store_dir, "index.faiss")
-METADATA_PATH       = os.path.join(settings.vector_store_dir, "metadata.json")
-DOCUMENTS_LIST_PATH = os.path.join(settings.vector_store_dir, "documents.json")
 
-# ── Tokeniser (for accurate chunk sizing) ─────────────────────────────────────
-# cl100k_base is the tokeniser used by GPT-4 and text-embedding-3 models
-_tokeniser = tiktoken.get_encoding("cl100k_base")
+def _paths(store_dir: Optional[str] = None) -> Dict[str, str]:
+    base = store_dir or settings.vector_store_dir
+    return {
+        "dir": base,
+        "index": os.path.join(base, "index.faiss"),
+        "metadata": os.path.join(base, "metadata.json"),
+        "documents": os.path.join(base, "documents.json"),
+    }
 
 
-# =============================================================================
-# UTILITY FUNCTIONS
-# =============================================================================
+# Kept for code that imported the old module-level constants.
+FAISS_INDEX_PATH = _paths()["index"]
+METADATA_PATH = _paths()["metadata"]
+DOCUMENTS_LIST_PATH = _paths()["documents"]
 
-def _ensure_dirs():
-    """Creates required directories if they don't exist."""
-    os.makedirs(settings.documents_dir,   exist_ok=True)
-    os.makedirs(settings.vector_store_dir, exist_ok=True)
+
+# ── Tokeniser (only needed for the "token" strategy) ─────────────────────────
+# Loaded lazily: tiktoken downloads its vocabulary on first use, so the
+# sentence strategy works without it.
+_tokeniser = None
+
+
+def _get_tokeniser():
+    global _tokeniser
+    if _tokeniser is None:
+        import tiktoken
+        _tokeniser = tiktoken.get_encoding("cl100k_base")
+    return _tokeniser
 
 
 def _count_tokens(text: str) -> int:
-    """Returns the number of tokens in a text string."""
-    return len(_tokeniser.encode(text))
-
-
-def _load_metadata() -> List[Dict]:
-    """
-    Loads chunk metadata from disk.
-
-    Metadata is a JSON list where each entry corresponds to one
-    FAISS vector and contains:
-      - text:        the raw chunk text
-      - source:      original PDF filename
-      - chunk_index: position of this chunk in the document
-      - page:        PDF page number (0-indexed)
-    """
-    if not os.path.exists(METADATA_PATH):
-        return []
-    with open(METADATA_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-def _save_metadata(metadata: List[Dict]):
-    """Saves chunk metadata list to disk as JSON."""
-    _ensure_dirs()
-    with open(METADATA_PATH, "w", encoding="utf-8") as f:
-        json.dump(metadata, f, ensure_ascii=False, indent=2)
-
-
-def _load_documents_list() -> List[Dict]:
-    """
-    Loads the list of indexed documents.
-    Each entry: {filename, page_count, chunk_count, indexed_at}
-    """
-    if not os.path.exists(DOCUMENTS_LIST_PATH):
-        return []
-    with open(DOCUMENTS_LIST_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-def _save_documents_list(docs: List[Dict]):
-    """Saves the indexed documents list to disk."""
-    _ensure_dirs()
-    with open(DOCUMENTS_LIST_PATH, "w", encoding="utf-8") as f:
-        json.dump(docs, f, ensure_ascii=False, indent=2)
-
-
-def _load_faiss_index() -> Optional[faiss.IndexFlatIP]:
-    """
-    Loads the FAISS index from disk.
-
-    IndexFlatIP uses Inner Product (dot product) similarity.
-    With normalised vectors, this is equivalent to cosine similarity,
-    which is the standard for comparing text embeddings.
-
-    Returns None if no index exists yet.
-    """
-    if not os.path.exists(FAISS_INDEX_PATH):
-        return None
-    index = faiss.read_index(FAISS_INDEX_PATH)
-    logger.debug(f"FAISS index loaded: {index.ntotal} vectors")
-    return index
-
-
-def _save_faiss_index(index: faiss.IndexFlatIP):
-    """Saves the FAISS index to disk."""
-    _ensure_dirs()
-    faiss.write_index(index, FAISS_INDEX_PATH)
-    logger.debug(f"FAISS index saved: {index.ntotal} vectors")
+    return len(_get_tokeniser().encode(text))
 
 
 # =============================================================================
-# STAGE 1A: PDF TEXT EXTRACTION
+# STORAGE HELPERS
+# =============================================================================
+
+def _ensure_dirs(store_dir: Optional[str] = None):
+    os.makedirs(settings.documents_dir, exist_ok=True)
+    os.makedirs(_paths(store_dir)["dir"], exist_ok=True)
+
+
+def _read_json(path: str, default):
+    if not os.path.exists(path):
+        return default
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _write_json(path: str, data) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def _load_metadata(store_dir: Optional[str] = None) -> List[Dict]:
+    """One entry per FAISS vector: text, source, doc_id, title, page, chunk_index."""
+    return _read_json(_paths(store_dir)["metadata"], [])
+
+
+def _save_metadata(metadata: List[Dict], store_dir: Optional[str] = None):
+    _write_json(_paths(store_dir)["metadata"], metadata)
+
+
+def _load_documents_list(store_dir: Optional[str] = None) -> List[Dict]:
+    """One entry per ingested source: filename, page_count, chunk_count, indexed_at, sha256."""
+    return _read_json(_paths(store_dir)["documents"], [])
+
+
+def _save_documents_list(docs: List[Dict], store_dir: Optional[str] = None):
+    _write_json(_paths(store_dir)["documents"], docs)
+
+
+def _load_faiss_index(store_dir: Optional[str] = None) -> Optional[faiss.Index]:
+    path = _paths(store_dir)["index"]
+    if not os.path.exists(path):
+        return None
+    return faiss.read_index(path)
+
+
+def _save_faiss_index(index: faiss.Index, store_dir: Optional[str] = None):
+    _ensure_dirs(store_dir)
+    faiss.write_index(index, _paths(store_dir)["index"])
+    _invalidate_cache(store_dir)
+
+
+# Loaded stores are cached by file modification time, so repeated queries
+# do not re-read the index from disk, but a re-ingest is picked up at once.
+_store_cache: Dict[str, Tuple[float, faiss.Index, List[Dict]]] = {}
+
+
+def _invalidate_cache(store_dir: Optional[str] = None):
+    _store_cache.pop(_paths(store_dir)["dir"], None)
+
+
+def load_store(store_dir: Optional[str] = None) -> Tuple[Optional[faiss.Index], List[Dict]]:
+    """Return (index, metadata) for a store, cached until its files change."""
+    p = _paths(store_dir)
+    if not os.path.exists(p["index"]):
+        return None, []
+    stamp = max(os.path.getmtime(p["index"]),
+                os.path.getmtime(p["metadata"]) if os.path.exists(p["metadata"]) else 0)
+    cached = _store_cache.get(p["dir"])
+    if cached and cached[0] == stamp:
+        return cached[1], cached[2]
+    index = faiss.read_index(p["index"])
+    metadata = _read_json(p["metadata"], [])
+    if index.ntotal != len(metadata):
+        logger.warning(f"Store {p['dir']}: {index.ntotal} vectors but {len(metadata)} metadata rows")
+    _store_cache[p["dir"]] = (stamp, index, metadata)
+    return index, metadata
+
+
+def fingerprint(text: str) -> str:
+    return hashlib.sha256(nepali_text.clean_text(text).encode("utf-8")).hexdigest()
+
+
+# =============================================================================
+# STAGE 1A: TEXT EXTRACTION
 # =============================================================================
 
 def extract_text_from_pdf(pdf_path: str) -> List[Dict]:
     """
-    Extracts text from every page of a PDF file.
+    Extract and clean the text of every page.
 
-    Args:
-        pdf_path: Absolute path to the PDF file
-
-    Returns:
-        List of dicts: [{"page": 0, "text": "..."}, ...]
-        Pages with no extractable text are skipped.
+    Returns [{"page": 0, "text": "..."}, ...]; pages without text are skipped.
+    Note: many Nepali PDFs extract with missing vowel signs. Check a sample
+    before indexing; the JSON corpus path avoids this problem.
     """
     logger.info(f"Extracting text from: {os.path.basename(pdf_path)}")
     pages = []
-
-    try:
-        reader = PdfReader(pdf_path)
-        total_pages = len(reader.pages)
-        logger.info(f"PDF has {total_pages} pages")
-
-        for page_num, page in enumerate(reader.pages):
-            text = page.extract_text()
-
-            # Skip pages with no extractable text (scanned images, etc.)
-            if not text or not text.strip():
-                logger.debug(f"Page {page_num + 1}: no extractable text, skipping")
-                continue
-
-            # Normalise whitespace
-            cleaned = " ".join(text.split())
-            pages.append({"page": page_num, "text": cleaned})
-            logger.debug(f"Page {page_num + 1}: {_count_tokens(cleaned)} tokens extracted")
-
-    except Exception as e:
-        logger.error(f"PDF extraction failed: {str(e)}")
-        raise
-
-    logger.info(f"Extracted text from {len(pages)} pages")
+    reader = PdfReader(pdf_path)
+    for page_num, page in enumerate(reader.pages):
+        text = page.extract_text()
+        if not text or not text.strip():
+            continue
+        pages.append({"page": page_num, "text": nepali_text.clean_text(text)})
+    logger.info(f"Extracted text from {len(pages)} of {len(reader.pages)} pages")
     return pages
 
 
 # =============================================================================
-# STAGE 1B: TEXT CHUNKING
+# STAGE 1B: CHUNKING
 # =============================================================================
 
-def chunk_pages(pages: List[Dict], source_filename: str) -> List[Dict]:
+def chunk_text_by_sentences(text: str, max_words: Optional[int] = None,
+                            overlap_sentences: Optional[int] = None) -> List[str]:
+    """Pack whole sentences into chunks of at most max_words words.
+
+    A single sentence longer than max_words is split at word boundaries,
+    so no word is ever cut.
     """
-    Splits page text into overlapping fixed-size token chunks.
+    max_words = max_words or settings.rag_chunk_max_words
+    overlap = settings.rag_chunk_overlap_sentences if overlap_sentences is None else overlap_sentences
 
-    Why overlap?
-    If a sentence is split at a chunk boundary, the overlap ensures
-    both chunks contain partial context of that sentence.
-    This prevents losing information at the edges.
+    sentences: List[str] = []
+    for s in nepali_text.split_sentences(text):
+        words = s.split()
+        if len(words) <= max_words:
+            sentences.append(s)
+        else:
+            for i in range(0, len(words), max_words):
+                sentences.append(" ".join(words[i:i + max_words]))
 
-    Example with chunk_size=10, overlap=3:
-      tokens: [1,2,3,4,5,6,7,8,9,10,11,12,13]
-      chunk1: [1,2,3,4,5,6,7,8,9,10]
-      chunk2: [8,9,10,11,12,13]      ← starts 3 tokens before chunk1 ends
+    chunks: List[str] = []
+    current: List[str] = []
+    count = 0
+    for sentence in sentences:
+        n = len(sentence.split())
+        if current and count + n > max_words:
+            chunks.append(" ".join(current))
+            carry = current[-overlap:] if overlap > 0 else []
+            if sum(len(s.split()) for s in carry) + n > max_words:
+                carry = []
+            current, count = list(carry), sum(len(s.split()) for s in carry)
+        current.append(sentence)
+        count += n
+    if current:
+        chunks.append(" ".join(current))
+    return chunks
 
-    Args:
-        pages:           List of {page, text} dicts from extract_text_from_pdf()
-        source_filename: PDF filename (stored in metadata for attribution)
 
-    Returns:
-        List of chunk dicts ready for embedding
+def _chunk_tokens(text: str) -> List[Tuple[str, int]]:
+    tok = _get_tokeniser()
+    tokens = tok.encode(text)
+    size, overlap = settings.rag_chunk_size, settings.rag_chunk_overlap
+    out, start = [], 0
+    while start < len(tokens):
+        end = min(start + size, len(tokens))
+        # A window edge can fall inside a multi-byte Devanagari character;
+        # its half decodes as U+FFFD and is dropped.
+        piece = tok.decode(tokens[start:end]).strip("\ufffd")
+        if piece.strip():
+            out.append((piece, end - start))
+        if end == len(tokens):
+            break
+        start += size - overlap
+    return out
+
+
+def chunk_pages(pages: List[Dict], source_filename: str, doc_id: Optional[str] = None,
+                title: Optional[str] = None, strategy: Optional[str] = None) -> List[Dict]:
     """
-    chunk_size    = settings.rag_chunk_size
-    chunk_overlap = settings.rag_chunk_overlap
-    chunks        = []
-    chunk_index   = 0
+    Split page texts into chunks.
 
+    Every chunk carries: text, source, doc_id, title, page, chunk_index
+    (position within this source) and word_count (token_count too for the
+    token strategy).
+    """
+    strategy = strategy or settings.rag_chunk_strategy
+    chunks: List[Dict] = []
     for page_data in pages:
-        page_num = page_data["page"]
-        text     = page_data["text"]
-        tokens   = _tokeniser.encode(text)
-
-        # Slide a window of `chunk_size` tokens across this page
-        start = 0
-        while start < len(tokens):
-            end        = min(start + chunk_size, len(tokens))
-            chunk_toks = tokens[start:end]
-            chunk_text = _tokeniser.decode(chunk_toks)
-
-            chunks.append({
-                "text":        chunk_text,
-                "source":      source_filename,
-                "chunk_index": chunk_index,
-                "page":        page_num,
-                "token_count": len(chunk_toks),
-            })
-            chunk_index += 1
-
-            # Move window forward by (chunk_size - overlap)
-            # so the next chunk starts `overlap` tokens before this one ends
-            if end == len(tokens):
-                break
-            start += chunk_size - chunk_overlap
-
-    logger.info(
-        f"Chunking complete: {len(chunks)} chunks "
-        f"(size={chunk_size}, overlap={chunk_overlap})"
-    )
+        if strategy == "token":
+            pieces = _chunk_tokens(page_data["text"])
+        else:
+            pieces = [(c, None) for c in chunk_text_by_sentences(page_data["text"])]
+        for text, n_tokens in pieces:
+            chunk = {
+                "text": text,
+                "source": source_filename,
+                "doc_id": doc_id or source_filename,
+                "title": title,
+                "page": page_data.get("page"),
+                "chunk_index": len(chunks),
+                "word_count": len(text.split()),
+            }
+            if n_tokens is not None:
+                chunk["token_count"] = n_tokens
+            chunks.append(chunk)
+    logger.info(f"Chunking ({strategy}): {len(chunks)} chunks from {source_filename}")
     return chunks
 
 
@@ -255,300 +290,328 @@ def chunk_pages(pages: List[Dict], source_filename: str) -> List[Dict]:
 # STAGE 1C: EMBEDDING
 # =============================================================================
 
-def embed_texts(texts: List[str], batch_size: int = 100) -> np.ndarray:
-    """Generate and normalise embeddings using the local Ollama API."""
+def _ollama_base() -> str:
+    base = settings.ollama_base_url.rstrip("/")
+    return base[:-3] if base.endswith("/v1") else base
+
+
+def _embed_batch(base_url: str, model: str, texts: List[str]) -> Optional[List[List[float]]]:
+    """Ollama's batch endpoint (/api/embed). Returns None if the server lacks it."""
     import requests
+    r = requests.post(f"{base_url}/api/embed", json={"model": model, "input": texts}, timeout=600)
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    vecs = r.json().get("embeddings")
+    if not vecs or len(vecs) != len(texts):
+        raise ValueError("Ollama /api/embed returned the wrong number of embeddings")
+    return vecs
 
-    all_embeddings = []
-    model = settings.rag_embedding_model
-    base_url = settings.ollama_base_url.rstrip("/")
 
-    logger.info(
-        f"Embedding {len(texts)} texts using local Ollama model: {model}"
-    )
+def _embed_one(base_url: str, model: str, text: str) -> List[float]:
+    """Older Ollama endpoint, one text per call."""
+    import requests
+    r = requests.post(f"{base_url}/api/embeddings", json={"model": model, "prompt": text}, timeout=120)
+    r.raise_for_status()
+    vec = r.json().get("embedding")
+    if not vec:
+        raise ValueError("Ollama returned no embedding")
+    return vec
 
-    for i, text in enumerate(texts):
-        try:
-            response = requests.post(
-                f"{base_url}/api/embeddings",
-                json={
-                    "model": model,
-                    "prompt": text,
-                },
-                timeout=120,
-            )
-            response.raise_for_status()
-            result = response.json()
 
-            embedding = result.get("embedding")
-            if not embedding:
-                raise ValueError(
-                    f"Ollama returned no embedding for text {i + 1}"
-                )
+def embed_texts(texts: List[str], batch_size: Optional[int] = None,
+                model: Optional[str] = None) -> np.ndarray:
+    """Embed texts with the configured Ollama model; returns L2-normalised float32 rows."""
+    model = model or settings.rag_embedding_model
+    batch_size = batch_size or settings.rag_embed_batch_size
+    base_url = _ollama_base()
+    texts = [nepali_text.nfc(t) for t in texts]
 
-            all_embeddings.append(embedding)
+    vectors: List[List[float]] = []
+    use_batch = True
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i:i + batch_size]
+        got = _embed_batch(base_url, model, batch) if use_batch else None
+        if got is None:
+            use_batch = False
+            got = [_embed_one(base_url, model, t) for t in batch]
+        vectors.extend(got)
 
-        except Exception as e:
-            logger.error(
-                f"Ollama embedding failed for text {i + 1}: {e}"
-            )
-            raise
+    arr = np.array(vectors, dtype=np.float32)
+    faiss.normalize_L2(arr)
+    logger.info(f"Embedded {len(texts)} texts with {model}: shape={arr.shape}")
+    return arr
 
-    vectors = np.array(all_embeddings, dtype=np.float32)
-    faiss.normalize_L2(vectors)
 
-    logger.info(f"Ollama embeddings generated: shape={vectors.shape}")
-    return vectors
+def embedding_input(chunk: Dict) -> str:
+    """The text that is embedded for a chunk (document title prefix is optional)."""
+    title = chunk.get("title")
+    if settings.rag_embed_include_title and title and not chunk["text"].startswith(title):
+        return f"{title}\n{chunk['text']}"
+    return chunk["text"]
 
 
 # =============================================================================
 # STAGE 1D: INDEX BUILDING
 # =============================================================================
 
-def build_or_update_index(chunks: List[Dict], vectors: np.ndarray) -> int:
-    """
-    Adds new vectors to the FAISS index (creates if not exists).
-
-    This function is ADDITIVE — calling it with a new document
-    appends its vectors to the existing index rather than rebuilding.
-
-    Args:
-        chunks:  List of chunk metadata dicts
-        vectors: numpy array of embeddings, shape (len(chunks), dim)
-
-    Returns:
-        Total number of vectors now in the index
-    """
-    embedding_dim = vectors.shape[1]   # 1536 for text-embedding-3-small
-
-    # Load existing index or create a new one
-    index = _load_faiss_index()
+def build_or_update_index(chunks: List[Dict], vectors: np.ndarray,
+                          store_dir: Optional[str] = None) -> int:
+    """Append vectors and their metadata to a store. Returns the new vector count."""
+    _ensure_dirs(store_dir)
+    index = _load_faiss_index(store_dir)
     if index is None:
-        index = faiss.IndexFlatIP(embedding_dim)
-        logger.info(f"Created new FAISS index (dim={embedding_dim})")
-    else:
-        logger.info(f"Updating existing FAISS index (had {index.ntotal} vectors)")
-
-    # Load existing metadata and append new chunks
-    metadata = _load_metadata()
+        index = faiss.IndexFlatIP(vectors.shape[1])
+    elif index.d != vectors.shape[1]:
+        raise ValueError(
+            f"Embedding size {vectors.shape[1]} does not match the index ({index.d}). "
+            "Rebuild the store after changing the embedding model."
+        )
+    metadata = _load_metadata(store_dir)
     metadata.extend(chunks)
-
-    # Add vectors to index
     index.add(vectors)
-
-    # Persist both to disk
-    _save_faiss_index(index)
-    _save_metadata(metadata)
-
-    logger.info(f"FAISS index now contains {index.ntotal} vectors")
+    _save_faiss_index(index, store_dir)
+    _save_metadata(metadata, store_dir)
+    _invalidate_cache(store_dir)
     return index.ntotal
 
 
+def _remove_source(source: str, store_dir: Optional[str] = None) -> int:
+    """Remove every vector of one source by rebuilding the flat index without it."""
+    index = _load_faiss_index(store_dir)
+    metadata = _load_metadata(store_dir)
+    if index is None:
+        return 0
+    keep = [i for i, m in enumerate(metadata) if m.get("source") != source]
+    removed = len(metadata) - len(keep)
+    if removed == 0:
+        return 0
+    new_index = faiss.IndexFlatIP(index.d)
+    if keep:
+        all_vecs = index.reconstruct_n(0, index.ntotal)
+        new_index.add(np.ascontiguousarray(all_vecs[keep]))
+    _save_faiss_index(new_index, store_dir)
+    _save_metadata([metadata[i] for i in keep], store_dir)
+    _invalidate_cache(store_dir)
+    logger.info(f"Removed {removed} vectors of '{source}'")
+    return removed
+
+
+def reset_store(store_dir: Optional[str] = None) -> None:
+    """Delete a store's index, metadata and documents list (used for rebuilds)."""
+    p = _paths(store_dir)
+    for key in ("index", "metadata", "documents"):
+        if os.path.exists(p[key]):
+            os.remove(p[key])
+    _invalidate_cache(store_dir)
+
+
+def graph_path_for(store_dir: Optional[str] = None) -> str:
+    """The chatbot graph lives at settings.hypergraph_path; a store_dir keeps its own."""
+    return os.path.join(store_dir, "hypergraph.json") if store_dir else settings.hypergraph_path
+
+
+def _graph_for(store_dir: Optional[str]) -> HyperGraphService:
+    graph = HyperGraphService(graph_path=graph_path_for(store_dir))
+    if os.path.exists(graph.graph_path):
+        graph.load()
+    return graph
+
+
+def _ingest_chunks(source: str, sha: str, chunks: List[Dict], extra: Dict,
+                   store_dir: Optional[str], update_graph: bool) -> Dict:
+    """Shared ingestion: dedupe by fingerprint, embed, index, graph, record."""
+    docs = _load_documents_list(store_dir)
+    previous = next((d for d in docs if d["filename"] == source), None)
+    if previous and previous.get("sha256") == sha:
+        logger.info(f"'{source}' unchanged since last ingestion: skipped")
+        index = _load_faiss_index(store_dir)
+        return {"filename": source, "chunk_count": previous.get("chunk_count", 0),
+                "total_vectors": index.ntotal if index else 0, "skipped": True,
+                **{k: previous.get(k) for k in extra}}
+    if previous:
+        _remove_source(source, store_dir)
+        if update_graph:
+            graph = _graph_for(store_dir)
+            if graph.remove_source(source):
+                graph.save()
+
+    if not chunks:
+        raise ValueError(f"Chunking produced 0 chunks for {source}.")
+    vectors = embed_texts([embedding_input(c) for c in chunks])
+    total = build_or_update_index(chunks, vectors, store_dir)
+
+    if update_graph:
+        graph = _graph_for(store_dir)
+        summary = graph.add_document_chunks(chunks, vectors=vectors)
+        graph.save()
+        logger.info(f"Hypergraph updated: {summary}")
+
+    docs = [d for d in docs if d["filename"] != source]
+    docs.append({
+        "filename": source,
+        "chunk_count": len(chunks),
+        "total_vectors_in_index": total,
+        "indexed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "sha256": sha,
+        **extra,
+    })
+    _save_documents_list(docs, store_dir)
+    return {"filename": source, "chunk_count": len(chunks), "total_vectors": total,
+            "skipped": False, **extra}
+
+
 # =============================================================================
-# FULL INGESTION PIPELINE (called by the route)
+# FULL INGESTION PIPELINES
 # =============================================================================
 
-def ingest_pdf(pdf_path: str, filename: str) -> Dict:
+def ingest_pdf(pdf_path: str, filename: str, store_dir: Optional[str] = None,
+               update_graph: bool = True) -> Dict:
     """
-    Runs the full ingestion pipeline for one PDF file.
+    Ingest one PDF (used by the upload route).
 
-    Steps:
-    1. Extract text from PDF pages
-    2. Split text into overlapping chunks
-    3. Embed all chunks via OpenAI
-    4. Add vectors to FAISS index
-    5. Record document in documents list
-    6. Return summary stats
-
-    Args:
-        pdf_path: Absolute path to the saved PDF file
-        filename: Original upload filename (shown to user)
-
-    Returns:
-        Dict with ingestion summary: page_count, chunk_count, total_vectors
+    Returns {filename, page_count, chunk_count, total_vectors, skipped}.
     """
-    _ensure_dirs()
-    logger.info(f"=== Starting ingestion: {filename} ===")
-
-    # Step 1: Extract text
+    _ensure_dirs(store_dir)
     pages = extract_text_from_pdf(pdf_path)
     if not pages:
         raise ValueError(f"No extractable text found in {filename}. "
-                        f"The PDF may be scanned (image-only).")
-
-    # Step 2: Chunk
+                         f"The PDF may be scanned (image-only).")
+    sha = fingerprint("\n".join(p["text"] for p in pages))
     chunks = chunk_pages(pages, source_filename=filename)
-    if not chunks:
-        raise ValueError(f"Chunking produced 0 chunks for {filename}.")
+    return _ingest_chunks(filename, sha, chunks, {"page_count": len(pages)},
+                          store_dir, update_graph)
 
-    # Step 3: Embed
-    texts   = [c["text"] for c in chunks]
-    vectors = embed_texts(texts)
 
-    # Step 4: Add to FAISS index
-    total_vectors = build_or_update_index(chunks, vectors)
+def chunk_corpus_documents(documents: List[Dict], source_name: str) -> List[Dict]:
+    """Chunk every document of a JSON corpus; doc_id and title are kept per chunk."""
+    chunks: List[Dict] = []
+    for doc in documents:
+        text = nepali_text.clean_text(doc.get("text"))
+        if not text:
+            continue
+        doc_chunks = chunk_pages([{"page": None, "text": text}], source_filename=source_name,
+                                 doc_id=doc["doc_id"], title=nepali_text.clean_text(doc.get("title")))
+        for i, c in enumerate(doc_chunks):
+            c["doc_chunk_index"] = i
+        chunks.extend(doc_chunks)
+    # chunk_index must be unique within one source: it is part of the
+    # (source, page, chunk_index) key used for fusion and dedupe.
+    for i, c in enumerate(chunks):
+        c["chunk_index"] = i
+    return chunks
 
-    # Add the same chunks to the hypergraph.
-    graph = HyperGraphService()
 
-    if os.path.exists(graph.graph_path):
-        graph.load()
+def ingest_json_corpus(corpus_path: str, store_dir: Optional[str] = None,
+                       rebuild: bool = False, update_graph: bool = True) -> Dict:
+    """
+    Ingest a JSON corpus (format in evaluation/dataset.py).
 
-    graph_summary = graph.add_document_chunks(chunks, vectors=vectors) 
-    graph.save()
-
-    logger.info(f"Hypergraph updated: {graph_summary}")
-    
-    # Step 5: Record document
-    docs = _load_documents_list()
-    # Remove old entry for same filename if re-uploading
-    docs = [d for d in docs if d["filename"] != filename]
-    docs.append({
-        "filename":    filename,
-        "page_count":  len(pages),
-        "chunk_count": len(chunks),
-        "total_vectors_in_index": total_vectors,
-        "indexed_at":  time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    })
-    _save_documents_list(docs)
-
-    result = {
-        "filename":     filename,
-        "page_count":   len(pages),
-        "chunk_count":  len(chunks),
-        "total_vectors": total_vectors,
-    }
-    logger.info(f"=== Ingestion complete: {result} ===")
-    return result
+    The whole corpus is one source, named after the file. rebuild=True
+    empties the store (and its graph) first.
+    """
+    if rebuild:
+        reset_store(store_dir)
+        if update_graph:
+            graph = HyperGraphService(graph_path=graph_path_for(store_dir))
+            graph.save()
+    with open(corpus_path, "r", encoding="utf-8") as f:
+        corpus = json.load(f)
+    documents = corpus["documents"]
+    source = os.path.basename(corpus_path)
+    sha = fingerprint("\n".join(f"{d['doc_id']}\t{d.get('title', '')}\t{d.get('text', '')}"
+                                for d in documents))
+    chunks = chunk_corpus_documents(documents, source)
+    return _ingest_chunks(source, sha, chunks,
+                          {"page_count": 0, "document_count": len(documents),
+                           "corpus_version": corpus.get("version")},
+                          store_dir, update_graph)
 
 
 # =============================================================================
-# STAGE 2: RETRIEVAL (called on every chat message when RAG is enabled)
+# STAGE 2: RETRIEVAL
 # =============================================================================
 
-def retrieve_relevant_chunks(query: str, top_k: Optional[int] = None) -> List[Dict]:
+def retrieve_relevant_chunks(query: str, top_k: Optional[int] = None,
+                             store_dir: Optional[str] = None,
+                             query_vector: Optional[np.ndarray] = None) -> List[Dict]:
     """
-    Finds the most semantically relevant chunks for a user query.
+    Return the top-K chunks for a query, most similar first.
 
-    Steps:
-    1. Embed the query using the same model as the documents
-    2. Search the FAISS index for the nearest vectors
-    3. Return the corresponding text chunks
-
-    Args:
-        query: User's question or message
-        top_k: Number of chunks to retrieve (defaults to settings.rag_top_k)
-
-    Returns:
-        List of chunk dicts (sorted by relevance, most relevant first):
-        [{"text": "...", "source": "file.pdf", "page": 2, "score": 0.87}, ...]
-
-    Returns empty list if no index exists yet.
+    Each result is a copy of the chunk metadata plus "score" (cosine
+    similarity), "rank" (1-based) and "retriever": "vector". Pass
+    query_vector to reuse an embedding already computed for this query.
     """
-    if top_k is None:
-        top_k = settings.rag_top_k
-
-    index = _load_faiss_index()
-    if index is None or index.ntotal == 0:
-        logger.debug("RAG: No index found — returning empty context")
+    top_k = settings.rag_top_k if top_k is None else top_k
+    index, metadata = load_store(store_dir)
+    if index is None or index.ntotal == 0 or not metadata or top_k <= 0:
         return []
-
-    metadata = _load_metadata()
-    if not metadata:
-        logger.debug("RAG: No metadata found — returning empty context")
-        return []
-
-    # Embed the query (single text → shape (1, dim))
-    query_vector = embed_texts([query])   # Returns shape (1, 1536)
-
-    # Search FAISS — returns distances and indices of top_k nearest vectors
-    # D: distances array shape (1, top_k)
-    # I: indices array shape (1, top_k)
-    actual_k = min(top_k, index.ntotal)
-    D, I = index.search(query_vector, actual_k)
+    if query_vector is None:
+        query_vector = embed_texts([query])
+    query_vector = np.asarray(query_vector, dtype=np.float32).reshape(1, -1)
+    D, I = index.search(query_vector, min(top_k, index.ntotal))
 
     results = []
     for score, idx in zip(D[0], I[0]):
-        if idx == -1:   # FAISS returns -1 for empty slots
+        if idx < 0 or idx >= len(metadata):
             continue
-        if idx >= len(metadata):
-            continue
-
-        chunk = metadata[idx].copy()
-        chunk["score"] = float(score)   # Cosine similarity (0 to 1)
+        chunk = dict(metadata[idx])
+        chunk["score"] = float(score)
+        chunk["rank"] = len(results) + 1
+        chunk["retriever"] = "vector"
         results.append(chunk)
-
-    logger.info(
-        f"RAG retrieved {len(results)} chunks for query "
-        f"(top score: {results[0]['score']:.3f})" if results else "RAG: no results"
-    )
     return results
 
 
-def format_context_for_prompt(chunks: List[Dict]) -> str:
+def format_context_for_prompt(chunks: List[Dict], show_scores: bool = True) -> str:
     """
-    Formats retrieved chunks into a clean context block for the GPT prompt.
+    Format retrieved chunks as the context block of the chat prompt.
 
-    The context is injected into the system prompt so GPT can reference
-    specific document content when answering.
-
-    Args:
-        chunks: List of chunk dicts from retrieve_relevant_chunks()
-
-    Returns:
-        Formatted string to insert into the prompt, or "" if no chunks
+    show_scores=False is used by experiments so the LLM is not told which
+    passage the retriever preferred.
     """
     if not chunks:
         return ""
-
     lines = ["=== सन्दर्भ दस्तावेज (Reference Documents) ===\n"]
-
     for i, chunk in enumerate(chunks, 1):
-        source    = chunk.get("source", "अज्ञात")
-        page      = chunk.get("page", 0) + 1        # 1-indexed for display
-        score     = chunk.get("score", 0)
-        text      = chunk.get("text", "").strip()
-
-        lines.append(
-            f"[{i}] स्रोत: {source} | पृष्ठ: {page} | "
-            f"सान्दर्भिकता: {score:.2f}\n{text}\n"
-        )
-
+        source = chunk.get("title") or chunk.get("source", "अज्ञात")
+        page = chunk.get("page")
+        header = f"[{i}] स्रोत: {source}"
+        if isinstance(page, int):
+            header += f" | पृष्ठ: {page + 1}"
+        if show_scores and chunk.get("score") is not None:
+            header += f" | सान्दर्भिकता: {float(chunk['score']):.2f}"
+        lines.append(f"{header}\n{chunk.get('text', '').strip()}\n")
     lines.append("=== सन्दर्भ समाप्त (End of Context) ===")
     return "\n".join(lines)
 
 
-def get_indexed_documents() -> List[Dict]:
-    """Returns the list of all indexed documents (for the UI)."""
-    return _load_documents_list()
+# =============================================================================
+# DOCUMENT MANAGEMENT (used by routes/documents.py)
+# =============================================================================
+
+def get_indexed_documents(store_dir: Optional[str] = None) -> List[Dict]:
+    return _load_documents_list(store_dir)
 
 
-def delete_document_from_index(filename: str) -> bool:
+def delete_document_from_index(filename: str, store_dir: Optional[str] = None) -> bool:
     """
-    Removes a document from the documents list.
+    Remove a document: its list entry, its FAISS vectors and its hyperedges.
 
-    NOTE: FAISS IndexFlatIP does not support selective vector deletion.
-    A full re-index of remaining documents would be needed to truly remove
-    vectors. For the thesis scope, we mark it as removed in the documents
-    list and rebuild the index from the remaining PDFs on the next startup.
-
-    Phase 5 can add a proper re-indexing job.
-
-    Returns:
-        True if the document was found and removed from the list
+    Returns True if the document was found.
     """
-    docs = _load_documents_list()
+    docs = _load_documents_list(store_dir)
     new_docs = [d for d in docs if d["filename"] != filename]
-
     if len(new_docs) == len(docs):
-        return False   # Not found
-
-    _save_documents_list(new_docs)
-    logger.info(f"Document removed from index list: {filename}")
+        return False
+    _remove_source(filename, store_dir)
+    graph = _graph_for(store_dir)
+    if graph.remove_source(filename):
+        graph.save()
+    _save_documents_list(new_docs, store_dir)
+    logger.info(f"Document removed from index: {filename}")
     return True
 
 
-def has_indexed_documents() -> bool:
-    """Returns True if at least one document has been indexed."""
-    docs = _load_documents_list()
-    return len(docs) > 0
+def has_indexed_documents(store_dir: Optional[str] = None) -> bool:
+    return len(_load_documents_list(store_dir)) > 0

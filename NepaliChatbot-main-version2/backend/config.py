@@ -57,12 +57,31 @@ class Settings(BaseSettings):
     rag_embedding_model: str = Field(default="nomic-embed-text")
     documents_dir: str = Field(default="./data/documents")
     vector_store_dir: str = Field(default="./data/vector_store")
-    
+    # "sentence": split at the danda (।), ?, ! and ". ", then pack whole
+    #             sentences up to rag_chunk_max_words words (Nepali-safe).
+    # "token":    the original fixed tiktoken windows (rag_chunk_size and
+    #             rag_chunk_overlap); kept for ablation experiments.
+    rag_chunk_strategy: str = Field(default="sentence")
+    rag_chunk_max_words: int = Field(default=120)
+    rag_chunk_overlap_sentences: int = Field(default=1)
+    rag_embed_batch_size: int = Field(default=32)
+    # Prefix each chunk with its document title before embedding (JSON corpus).
+    rag_embed_include_title: bool = Field(default=True)
+
     # --- Hypergraph retrieval (HyperNepaliRAG) ---
     retrieval_mode: str = Field(default="chunk")   # "chunk" | "hypergraph" | "hybrid"
     hypergraph_top_k: int = Field(default=4)
     hypergraph_expand_hops: int = Field(default=1)
     hypergraph_expand_limit: int = Field(default=2)
+    # Where the chatbot's graph is stored. Experiments use their own path.
+    hypergraph_path: str = Field(default="./data/hypergraph/hypergraph.json")
+
+    # --- Generation settings for reproducible experiments ---
+    llm_temperature: float = Field(default=0.0)
+    llm_seed: int = Field(default=42)
+
+    # --- Experiment storage (kept apart from chatbot data) ---
+    eval_store_dir: str = Field(default="./data/eval_store")
 
     # --- Authentication ---
     secret_key: str = Field(default="change-me-in-production")

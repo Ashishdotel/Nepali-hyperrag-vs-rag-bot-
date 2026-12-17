@@ -173,12 +173,12 @@ def list_documents():
 @router.delete(
     "/{filename}",
     summary="Remove a document from the index",
-    description="Removes the document record. Full re-indexing required to remove its vectors."
+    description="Removes the document record, its FAISS vectors and its hyperedges."
 )
 def remove_document(filename: str):
     """
     Removes a document from the index list and deletes the PDF file.
-    Note: FAISS vectors are not immediately removed (Phase 5 adds re-indexing).
+    Its vectors and hyperedges are removed from the index as well.
     """
     # Remove from index list
     removed = rag_service.delete_document_from_index(filename)
