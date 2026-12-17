@@ -116,8 +116,12 @@ def generate(
     seed: Optional[int] = None,
     max_tokens: Optional[int] = None,
     json_mode: bool = False,
+    base_url: Optional[str] = None,
 ) -> Dict:
     """One deterministic Ollama /api/chat call for experiments.
+
+    base_url overrides settings.ollama_base_url (parallel extraction over
+    several Ollama servers).
 
     Returns {"text", "model", "prompt_tokens", "completion_tokens",
     "llm_ms" (Ollama's own total_duration), "wall_ms", "options"}.
@@ -138,7 +142,7 @@ def generate(
     if json_mode:
         payload["format"] = "json"
 
-    base = settings.ollama_base_url.rstrip("/")
+    base = (base_url or settings.ollama_base_url).rstrip("/")
     if base.endswith("/v1"):
         base = base[:-3]
     start = time.perf_counter()

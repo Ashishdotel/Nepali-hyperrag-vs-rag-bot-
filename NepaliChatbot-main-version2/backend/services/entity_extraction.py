@@ -32,6 +32,9 @@ import hashlib
 import json
 import os
 import re
+import threading
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from backend.services.nepali_text import ZERO_WIDTH, clean_text, find_span, nfc, split_sentences
@@ -257,6 +260,7 @@ class ExtractionCache:
     def __init__(self, path: Optional[str]):
         self.path = path
         self.data: Dict[str, Dict] = {}
+        self._lock = threading.Lock()
         if path and os.path.exists(path):
             with open(path, "r", encoding="utf-8") as f:
                 for line in f:
@@ -273,11 +277,12 @@ class ExtractionCache:
         return self.data.get(key)
 
     def put(self, key: str, value: Dict) -> None:
-        self.data[key] = value
-        if self.path:
-            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-            with open(self.path, "a", encoding="utf-8") as f:
-                f.write(json.dumps({"key": key, "value": value}, ensure_ascii=False) + "\n")
+        with self._lock:  # parallel extraction appends from several threads
+            self.data[key] = value
+            if self.path:
+                os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"key": key, "value": value}, ensure_ascii=False) + "\n")
 
 
 def parse_llm_facts(raw: str) -> List[Dict]:
@@ -329,6 +334,55 @@ def facts_to_edges(facts: List[Dict], chunk: Dict, gazetteer: Optional[Gazetteer
         edges.append(_edge("fact", statement, nodes, evidence, relation, "llm"))
         counts["facts_kept"] += 1
     return edges, counts
+
+
+def prefetch_llm(chunks: List[Dict], generate: Callable[..., Dict], cache: ExtractionCache,
+                 model: str, workers: int, base_urls: Optional[List[str]] = None,
+                 log: Optional[Callable[[str], None]] = None) -> Counter:
+    """Run the LLM extraction calls for uncached chunks in parallel and cache them.
+
+    Same prompt, options and cache key as extract_llm, so the sequential pass
+    that follows reads every successful call from the cache and the graph is
+    built exactly as before. Failed calls are not cached; extract_llm retries
+    them (and falls back) as usual. Returns llm_calls / token / time totals.
+    """
+    todo: Dict[str, Dict] = {}
+    for chunk in chunks:
+        if not (chunk.get("text") or "").strip():
+            continue
+        key = ExtractionCache.key(model, chunk.get("text", ""), chunk.get("title") or "")
+        if cache.get(key) is None:
+            todo.setdefault(key, chunk)
+    totals: Counter = Counter()
+    if not todo:
+        return totals
+    urls = [u for u in (base_urls or []) if u] or [None]
+    lock = threading.Lock()
+
+    def run(i: int, key: str, chunk: Dict) -> None:
+        kwargs = {"base_url": urls[i % len(urls)]} if urls[0] else {}
+        try:
+            out = generate(LLM_PROMPT.format(title=chunk.get("title") or "", text=chunk.get("text", "")),
+                           system=LLM_SYSTEM, json_mode=True, max_tokens=1024, **kwargs)
+        except Exception:
+            with lock:
+                totals["prefetch_errors"] += 1
+            return
+        cache.put(key, {"raw": out.get("text", ""), "prompt_tokens": out.get("prompt_tokens") or 0,
+                        "completion_tokens": out.get("completion_tokens") or 0})
+        with lock:
+            totals["llm_calls"] += 1
+            totals["prompt_tokens"] += out.get("prompt_tokens") or 0
+            totals["completion_tokens"] += out.get("completion_tokens") or 0
+            totals["llm_ms"] += out.get("llm_ms") or 0.0
+            done = totals["llm_calls"] + totals["prefetch_errors"]
+        if log and done % 50 == 0:
+            log(f"  llm extraction: {done}/{len(todo)} chunks")
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for i, (key, chunk) in enumerate(todo.items()):
+            pool.submit(run, i, key, chunk)
+    return totals
 
 
 def extract_llm(chunk: Dict, gazetteer: Optional[Gazetteer], generate: Callable[..., Dict],

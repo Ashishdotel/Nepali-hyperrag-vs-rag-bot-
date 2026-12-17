@@ -92,6 +92,50 @@ def test_llm_facts_are_verified_against_the_chunk(tmp_path):
     assert s2["cache_hits"] == 1 and s2["llm_calls"] == 0 and s2["facts_kept"] == 1
 
 
+def _answer_for(prompt):
+    """Deterministic fake LLM: one fact per chunk, from the chunk's first sentence."""
+    for c in CHUNKS:
+        if c["text"] in prompt:
+            first = c["text"].split("।")[0] + "।"
+            return json.dumps({"facts": [{"statement": first, "relation": "r", "entities": [c["title"]],
+                                          "evidence": first}]}, ensure_ascii=False)
+    raise AssertionError("unknown chunk")
+
+
+def test_parallel_llm_extraction_matches_sequential(tmp_path):
+    import threading
+    gaz = ee.Gazetteer.from_chunks(CHUNKS)
+    seq = HyperGraphService(graph_path=str(tmp_path / "s.json"))
+    s1 = seq.add_document_chunks(CHUNKS, replace=True, extractor="llm",
+                                 generate_fn=lambda p, **kw: {"text": _answer_for(p), "prompt_tokens": 10,
+                                                              "completion_tokens": 5, "llm_ms": 1.0},
+                                 llm_model="m", cache_path=str(tmp_path / "seq.jsonl"), gazetteer=gaz)
+
+    used_urls, lock = [], threading.Lock()
+
+    def gen(prompt, base_url=None, **kw):
+        with lock:
+            used_urls.append(base_url)
+        if CHUNKS[3]["text"] in prompt:  # one call fails, e.g. the tunnel dropped
+            raise ConnectionError("down")
+        return {"text": _answer_for(prompt), "prompt_tokens": 10, "completion_tokens": 5, "llm_ms": 1.0}
+
+    par = HyperGraphService(graph_path=str(tmp_path / "p.json"))
+    s2 = par.add_document_chunks(CHUNKS, replace=True, extractor="llm", generate_fn=gen, llm_model="m",
+                                 cache_path=str(tmp_path / "par.jsonl"), gazetteer=gaz,
+                                 extract_workers=3, extract_base_urls=["http://a", "http://b"])
+    assert set(used_urls) >= {"http://a", "http://b"}
+    # the failed chunk is retried in the sequential pass, fails again, falls back and is not cached
+    assert s2["prefetch_errors"] == 1 and s2["fallback"] == 1
+    assert s2["llm_calls"] == 3 and s2["cache_hits"] == 0
+    cached = ee.ExtractionCache(str(tmp_path / "par.jsonl")).data
+    assert len(cached) == 3
+    # the three successful chunks give the same fact edges as the one-at-a-time run
+    facts = lambda g: sorted((e["evidence"], tuple(e["nodes"])) for e in g.hyperedges if e["kind"] == "fact")
+    assert facts(par) == [f for f in facts(seq) if not f[0].startswith("पोखरा")]
+    assert s1["llm_calls"] == 4
+
+
 def test_llm_invalid_json_falls_back_to_gazetteer(tmp_path):
     g = HyperGraphService(graph_path=str(tmp_path / "g.json"))
     s = g.add_document_chunks([CHUNKS[1]], replace=True, extractor="llm", generate_fn=fake_llm(["not json"]),
