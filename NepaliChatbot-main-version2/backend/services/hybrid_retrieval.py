@@ -22,7 +22,7 @@ logger = get_logger(__name__)
 
 
 def _load_graph() -> HyperGraphService:
-    graph = HyperGraphService()
+    graph = HyperGraphService(graph_path=rag_service.graph_path_for(None))
     if os.path.exists(graph.graph_path):
         graph.load()
     return graph

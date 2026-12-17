@@ -224,6 +224,23 @@ class HyperGraphService:
             "total_hyperedges": len(self.hyperedges),
         }
 
+    def remove_source(self, source: str) -> int:
+        """Drop every hyperedge of one source and nodes left without edges."""
+        keep = [i for i, e in enumerate(self.hyperedges) if e.get("source") != source]
+        removed = len(self.hyperedges) - len(keep)
+        if not removed:
+            return 0
+        if self.edge_vectors is not None and len(self.edge_vectors) == len(self.hyperedges):
+            self.edge_vectors = self.edge_vectors[keep]
+        else:
+            self.edge_vectors = None
+        self.hyperedges = [self.hyperedges[i] for i in keep]
+        used = {n for e in self.hyperedges for n in e["nodes"]}
+        self.nodes = {k: v for k, v in self.nodes.items() if k in used}
+        for node in self.nodes.values():
+            node["sources"] = [s for s in node.get("sources", []) if s.get("source") != source]
+        return removed
+
     def save(self) -> None:
         """Save the graph to disk."""
         os.makedirs(
