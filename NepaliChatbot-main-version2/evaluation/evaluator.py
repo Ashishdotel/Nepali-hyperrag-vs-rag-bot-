@@ -1,7 +1,11 @@
 """
 evaluator.py — Chatbot Evaluation Module
 -----------------------------------------
-Collects quantitative metrics for the thesis evaluation chapter.
+Latency and throughput demo through the running chat server
+(python -m evaluation.run_eval --chat-api). It measures the whole chat route,
+including history and database time, so it is NOT used for the RAG vs
+HyperRAG comparison. Accuracy, retrieval metrics and statistics live in
+evaluation/metrics.py, evaluation/experiment.py and evaluation/analyze_results.py.
 """
 
 import os
@@ -16,16 +20,6 @@ from backend.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-PRICING = {
-    "gpt-4o": {
-        "input":  2.50,
-        "output": 10.00
-    },
-    "gpt-4o-mini": {
-        "input":  0.15,
-        "output": 0.60
-    }
-}
 
 
 class ChatbotEvaluator:

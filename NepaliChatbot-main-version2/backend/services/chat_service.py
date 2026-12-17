@@ -92,7 +92,7 @@ def process_chat(
         content=user_message
     )
 
-    # Step 7: Call OpenAI — pass history without the message just saved
+    # Step 7: Call Ollama — pass history without the message just saved
     history_for_llm = memory.get_history(db=db, session_id=session_id)[:-1]
 
     try:

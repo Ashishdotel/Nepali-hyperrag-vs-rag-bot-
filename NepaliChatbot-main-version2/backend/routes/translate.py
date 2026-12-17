@@ -113,7 +113,7 @@ async def translate_text_endpoint(request: TranslateTextRequest):
     description=(
         "Upload a PDF (text-based) or an image file (JPG, PNG, WEBP, GIF). "
         "For PDFs, text is extracted and translated. "
-        "For images, GPT-4o Vision performs OCR then translates."
+        "For images, an Ollama vision model performs OCR then translates."
     ),
 )
 async def translate_document_endpoint(
@@ -124,7 +124,7 @@ async def translate_document_endpoint(
     """
     Translate an uploaded document.
     - PDF: extracts text with pypdf, then translates
-    - Image: uses GPT-4o Vision for OCR + translation in one step
+    - Image: uses an Ollama vision model for OCR + translation in one step
     """
     filename = file.filename or "document"
     _, ext = os.path.splitext(filename.lower())
@@ -196,7 +196,7 @@ async def translate_document_endpoint(
                 detail=f"PDF processing failed: {str(e)}",
             )
 
-    # ── Image handling (OCR via GPT-4o Vision) ─────────────────────────────────
+    # ── Image handling (OCR via an Ollama vision model) ─────────────────────────────────
     elif ext in SUPPORTED_IMAGE_EXTS:
         try:
             mime_type = SUPPORTED_IMAGE_EXTS[ext]

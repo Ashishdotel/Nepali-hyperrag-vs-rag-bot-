@@ -36,7 +36,7 @@ def get_history(
     Retrieves conversation history for a session from the database.
 
     Returns only the last MAX_HISTORY_LENGTH messages to keep
-    the OpenAI prompt within token limits.
+    the LLM prompt within token limits.
 
     Args:
         db:         SQLAlchemy database session (injected by FastAPI)
