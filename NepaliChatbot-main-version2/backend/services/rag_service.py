@@ -439,6 +439,8 @@ def add_chunks_to_graph(graph: HyperGraphService, chunks: List[Dict], vectors: n
                                               "extraction_cache.jsonl"),
         link_topic=settings.hypergraph_link_topic,
         progress=progress,
+        extract_workers=settings.hypergraph_extract_workers,
+        extract_base_urls=[u.strip() for u in settings.llm_extract_base_urls.split(",") if u.strip()],
     )
 
 

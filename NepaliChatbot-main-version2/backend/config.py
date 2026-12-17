@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     hypergraph_entity_weight: float = Field(default=0.3)
     # Link each sentence to its document's title entity (JSON corpus)
     hypergraph_link_topic: bool = Field(default=True)
+    # LLM extractor only: parallel extraction calls (1 = one at a time, the
+    # original behaviour) and optional comma-separated Ollama URLs to spread
+    # them over, e.g. one Ollama per GPU. Empty = ollama_base_url.
+    hypergraph_extract_workers: int = Field(default=1)
+    llm_extract_base_urls: str = Field(default="")
 
     # --- Hybrid fusion ---
     hybrid_fusion: str = Field(default="rrf")        # "rrf" | "weighted"

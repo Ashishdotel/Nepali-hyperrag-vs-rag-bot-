@@ -27,6 +27,7 @@ Retrieval (search)
 """
 
 import json
+import logging
 import math
 import os
 from collections import Counter, defaultdict
@@ -38,6 +39,7 @@ from backend.services import entity_extraction as ee
 from backend.services.nepali_text import tokenize as _tokenize
 
 DEFAULT_GRAPH_PATH = os.path.join("data", "hypergraph", "hypergraph.json")
+logger = logging.getLogger(__name__)
 
 # Kept for code and tests that imported them from here.
 KNOWN_ENTITIES = ee.KNOWN_ENTITIES
@@ -96,6 +98,8 @@ class HyperGraphService:
         gazetteer: Optional[ee.Gazetteer] = None,
         link_topic: bool = True,
         progress: Optional[Callable[[int, int], None]] = None,
+        extract_workers: int = 1,
+        extract_base_urls: Optional[List[str]] = None,
     ) -> Dict:
         """Extract entities and facts from chunks and add them to the graph.
 
@@ -121,6 +125,13 @@ class HyperGraphService:
         cache = ee.ExtractionCache(cache_path) if extractor == "llm" else None
 
         totals: Counter = Counter()
+        prefetched = 0
+        if extractor == "llm" and (extract_workers > 1 or extract_base_urls):
+            # Parallel LLM calls fill the cache; the loop below then reads them.
+            pre = ee.prefetch_llm(list(chunks), generate_fn, cache, llm_model, extract_workers,
+                                  extract_base_urls, log=logger.info)
+            prefetched = pre.get("llm_calls", 0)
+            totals.update(pre)
         new_edges: List[Dict] = []
         edge_chunk_rows: List[int] = []
         for row, chunk in enumerate(chunks):
@@ -187,6 +198,8 @@ class HyperGraphService:
             self.edge_vectors = None
         self._node_to_edges = None
 
+        if prefetched:  # those reads were this run's own parallel calls, not old cache entries
+            totals["cache_hits"] -= prefetched
         stats = dict(totals)
         stats["extractor"] = extractor
         stats["edges_added"] = len(new_edges)
