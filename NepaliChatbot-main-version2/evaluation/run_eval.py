@@ -74,6 +74,7 @@ def main(argv=None) -> int:
                    help="include unverified questions (development only; recorded in config.json)")
     p.add_argument("--budget", type=int, default=5, help="passages in the prompt for every system")
     p.add_argument("--ablation", choices=["expansion", "hops", "expand-limit", "seeds", "fusion", "rerank", "topk"])
+    p.add_argument("--systems-config", help="systems.json from evaluation.tune_dev (settings chosen on dev)")
     p.add_argument("--no-generate", action="store_true", help="retrieval metrics only, no LLM calls")
     p.add_argument("--no-diagnostics", action="store_true")
     p.add_argument("--name", help="run folder name prefix")
@@ -119,8 +120,17 @@ def main(argv=None) -> int:
     rag_service.load_store(store)
     graph = hr.load_graph(store)
 
-    systems = (experiment.ablation_systems(a.ablation, a.budget) if a.ablation
-               else experiment.main_systems(a.budget))
+    tuned = None
+    if a.systems_config:
+        with open(a.systems_config, encoding="utf-8") as f:
+            tuned = json.load(f)
+        if tuned["index_version"] != index_stats["index_version"]:
+            print("--systems-config was tuned on a different index version; tune again on this index.")
+            return 1
+        systems = tuned["systems"]
+    else:
+        systems = (experiment.ablation_systems(a.ablation, a.budget) if a.ablation
+                   else experiment.main_systems(a.budget))
 
     if a.resume:
         run_dir = a.resume
@@ -140,6 +150,7 @@ def main(argv=None) -> int:
         config = experiment.run_config(systems, index_stats, qa, a.split, not a.allow_unverified,
                                        len(questions), not a.no_generate,
                                        {"ablation": a.ablation, "budget": a.budget,
+                                        "systems_config": a.systems_config,
                                         "question_ids": [q["question_id"] for q in questions],
                                         "dataset_warnings": warnings})
         with open(os.path.join(run_dir, "config.json"), "w", encoding="utf-8") as f:

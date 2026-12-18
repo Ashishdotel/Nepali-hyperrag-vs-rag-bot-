@@ -95,7 +95,8 @@ def retrieve(system: Dict, question: str, store_dir: str, query_vector, graph, d
         seed_k = DEEP_K - system["expand_limit"] if deep else system["seed_k"]
         return hr.retrieve_hypergraph(question, top_k=max(seed_k, 1), hops=system["hops"],
                                       expand_limit=system["expand_limit"], passages=passages,
-                                      store_dir=store_dir, query_vector=query_vector, graph=graph)
+                                      store_dir=store_dir, query_vector=query_vector, graph=graph,
+                                      entity_weight=system.get("entity_weight"))
     if r == "hybrid":
         k = DEEP_K if deep else system["k"]
         return hr.retrieve_hybrid(question, k=k, store_dir=store_dir, query_vector=query_vector,
@@ -103,7 +104,8 @@ def retrieve(system: Dict, question: str, store_dir: str, query_vector, graph, d
                                   vector_weight=system.get("vector_weight", 0.5),
                                   candidates=k if deep else system.get("candidates", k), graph=graph,
                                   hops=system["hops"], expand_limit=system["expand_limit"],
-                                  seed_k=(k - system["expand_limit"]) if deep else system["seed_k"])
+                                  seed_k=(k - system["expand_limit"]) if deep else system["seed_k"],
+                                  entity_weight=system.get("entity_weight"))
     raise ValueError(f"unknown retriever {r}")
 
 

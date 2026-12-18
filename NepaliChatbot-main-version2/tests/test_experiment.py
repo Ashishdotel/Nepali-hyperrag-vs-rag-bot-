@@ -125,6 +125,9 @@ def test_metrics_nepali_normalisation_and_stats():
                              "supporting_evidence": [{"doc_id": "d2", "text": "बागमती प्रदेशको राजधानी हेटौंडा हो।"}]})
     assert r["recall@1"] == 0 and r["recall@3"] == 1 and r["mrr"] == 0.5 and r["doc_hit"] == 1.0
     assert r["precision@3"] == pytest.approx(2 / 3) and r["evidence_hit"] == 1.0
+    assert r["all_gold@1"] == 0.0 and r["all_gold@3"] == 1.0
+    assert M.retrieval_metrics(["d1", "d9", "d8", "d2"], ["", "", "", ""],
+                               {"supporting_document_ids": ["d1", "d2"]})["all_gold@3"] == 0.0
     same = M.paired_bootstrap([1, 0, 1, 0] * 10, [1, 0, 1, 0] * 10)
     assert same["diff"] == 0 and same["p_value"] == 1.0
     better = M.paired_permutation([0] * 40, [1] * 40)
