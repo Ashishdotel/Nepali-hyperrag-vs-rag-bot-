@@ -90,6 +90,11 @@ class Settings(BaseSettings):
     # them over, e.g. one Ollama per GPU. Empty = ollama_base_url.
     hypergraph_extract_workers: int = Field(default=1)
     llm_extract_base_urls: str = Field(default="")
+    # LLM extractor only: "raw" keeps entities the corpus does not know (original);
+    # "gazetteer" maps fact entities onto corpus titles/aliases and drops the rest.
+    hypergraph_llm_entity_mode: str = Field(default="raw")
+    # LLM extractor only: also keep each chunk's gazetteer co-occurrence edges.
+    hypergraph_llm_add_cooccurrence: bool = Field(default=False)
 
     # --- Hybrid fusion ---
     hybrid_fusion: str = Field(default="rrf")        # "rrf" | "weighted"

@@ -301,10 +301,32 @@ def parse_llm_facts(raw: str) -> List[Dict]:
     return [f for f in facts if isinstance(f, dict)]
 
 
-def facts_to_edges(facts: List[Dict], chunk: Dict, gazetteer: Optional[Gazetteer]) -> Tuple[List[Dict], Dict]:
-    """Keep only facts whose evidence is in the chunk and whose entities are in the evidence."""
+def normalize_llm_entity(name: str, gazetteer: Optional[Gazetteer]) -> List[str]:
+    """Map an LLM entity onto corpus entities (entity_mode "gazetteer").
+
+    The whole name if it is a known title or alias (case ending allowed),
+    otherwise the known entities named inside it ("काठमाडौं महानगरपालिका"
+    -> काठमाडौं). Generic words and names the corpus does not know give [].
+    """
+    if gazetteer is None:
+        return []
+    resolved = gazetteer.resolve(name)
+    if resolved and resolved not in gazetteer.generic:
+        return [resolved]
+    return gazetteer.find(name)
+
+
+def facts_to_edges(facts: List[Dict], chunk: Dict, gazetteer: Optional[Gazetteer],
+                   entity_mode: str = "raw") -> Tuple[List[Dict], Dict]:
+    """Keep only facts whose evidence is in the chunk and whose entities are in the evidence.
+
+    entity_mode "raw" keeps an entity the gazetteer does not know under its
+    own key (original behaviour); "gazetteer" maps every entity onto corpus
+    entities and drops the rest, so facts from different chunks share nodes.
+    """
     edges, counts = [], {"facts_returned": len(facts), "facts_kept": 0,
-                         "dropped_evidence_not_found": 0, "dropped_no_supported_entity": 0}
+                         "dropped_evidence_not_found": 0, "dropped_no_supported_entity": 0,
+                         "entities_unresolved": 0}
     chunk_text = chunk.get("text", "")
     for fact in facts:
         evidence = find_span(chunk_text, str(fact.get("evidence") or ""))
@@ -323,6 +345,12 @@ def facts_to_edges(facts: List[Dict], chunk: Dict, gazetteer: Optional[Gazetteer
             name_words = key.split()
             supported = key in ev_key or (len(name_words) == 1 and name_words[0] in ev_words)
             if not supported:
+                continue
+            if entity_mode == "gazetteer":
+                mapped = normalize_llm_entity(name, gazetteer)
+                if not mapped:
+                    counts["entities_unresolved"] += 1
+                nodes.extend(mapped)
                 continue
             resolved = gazetteer.resolve(name) if gazetteer else None
             nodes.append(resolved or key)
@@ -386,8 +414,23 @@ def prefetch_llm(chunks: List[Dict], generate: Callable[..., Dict], cache: Extra
 
 
 def extract_llm(chunk: Dict, gazetteer: Optional[Gazetteer], generate: Callable[..., Dict],
-                cache: Optional[ExtractionCache], model: str) -> Tuple[List[Dict], Dict]:
-    """LLM fact extraction for one chunk, with gazetteer fallback on failure."""
+                cache: Optional[ExtractionCache], model: str, entity_mode: str = "raw",
+                add_cooccurrence: bool = False, link_topic: bool = True) -> Tuple[List[Dict], Dict]:
+    """LLM fact extraction for one chunk, with gazetteer fallback on failure.
+
+    add_cooccurrence also keeps the chunk's gazetteer co-occurrence edges next
+    to its fact edges, so the graph contains the gazetteer graph.
+    """
+    edges, stats = _extract_llm(chunk, gazetteer, generate, cache, model, entity_mode)
+    if add_cooccurrence and not stats.get("fallback"):
+        co_edges, co = extract_cooccurrence(chunk, gazetteer, link_topic=link_topic)
+        edges = edges + co_edges
+        stats = {**stats, **co, "cooccurrence_added": len(co_edges)}
+    return edges, stats
+
+
+def _extract_llm(chunk: Dict, gazetteer: Optional[Gazetteer], generate: Callable[..., Dict],
+                 cache: Optional[ExtractionCache], model: str, entity_mode: str) -> Tuple[List[Dict], Dict]:
     title = chunk.get("title") or ""
     key = ExtractionCache.key(model, chunk.get("text", ""), title)
     stats = {"llm_calls": 0, "cache_hits": 0, "prompt_tokens": 0, "completion_tokens": 0,
@@ -420,7 +463,7 @@ def extract_llm(chunk: Dict, gazetteer: Optional[Gazetteer], generate: Callable[
         stats["error"] = f"invalid JSON: {exc}"
         edges, co = extract_cooccurrence(chunk, gazetteer)
         return edges, {**stats, **co}
-    edges, counts = facts_to_edges(facts, chunk, gazetteer)
+    edges, counts = facts_to_edges(facts, chunk, gazetteer, entity_mode)
     if not edges:
         stats["fallback"] = 1
         edges, co = extract_cooccurrence(chunk, gazetteer)

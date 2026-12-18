@@ -40,11 +40,14 @@ def index_dir(name: str) -> str:
 
 def build(corpus_path: str, name: str = "default", extractor: str = None, edge_vectors: str = None,
           chunk_strategy: str = None, embedding_model: str = None, max_words: int = None,
-          limit_docs: int = None, clusters=None, log=print) -> dict:
+          limit_docs: int = None, clusters=None, log=print, llm_entity_mode: str = None,
+          llm_add_cooccurrence: bool = None) -> dict:
     # Settings are applied before any work, and recorded in the stats.
     for field, value in (("hypergraph_extractor", extractor), ("hypergraph_edge_vectors", edge_vectors),
                          ("rag_chunk_strategy", chunk_strategy), ("rag_embedding_model", embedding_model),
-                         ("rag_chunk_max_words", max_words)):
+                         ("rag_chunk_max_words", max_words),
+                         ("hypergraph_llm_entity_mode", llm_entity_mode),
+                         ("hypergraph_llm_add_cooccurrence", llm_add_cooccurrence)):
         if value is not None:
             setattr(settings, field, value)
 
@@ -108,6 +111,9 @@ def build(corpus_path: str, name: str = "default", extractor: str = None, edge_v
         "link_topic": settings.hypergraph_link_topic,
         "llm_model": settings.ollama_model if settings.hypergraph_extractor == "llm" else None,
     }
+    if settings.hypergraph_extractor == "llm":  # llm builds only: gazetteer/basic index versions are unchanged
+        config["llm_entity_mode"] = settings.hypergraph_llm_entity_mode
+        config["llm_add_cooccurrence"] = settings.hypergraph_llm_add_cooccurrence
     corpus_sha = hashlib.sha256(json.dumps([(d["doc_id"], d["text"]) for d in docs],
                                            ensure_ascii=False).encode()).hexdigest()
     index_version = hashlib.sha256(json.dumps({**config, "corpus_sha": corpus_sha},
@@ -136,6 +142,8 @@ def build(corpus_path: str, name: str = "default", extractor: str = None, edge_v
             "facts_kept": summary.get("facts_kept"),
             "facts_dropped_evidence_not_found": summary.get("dropped_evidence_not_found"),
             "facts_dropped_no_supported_entity": summary.get("dropped_no_supported_entity"),
+            "entities_unresolved": summary.get("entities_unresolved"),
+            "cooccurrence_edges_added": summary.get("cooccurrence_added"),
             "prompt_tokens": summary.get("prompt_tokens", 0),
             "completion_tokens": summary.get("completion_tokens", 0),
             "llm_ms": round(summary.get("llm_ms", 0.0), 1),
@@ -158,9 +166,12 @@ def main(argv=None):
     p.add_argument("--embedding-model")
     p.add_argument("--limit-docs", type=int)
     p.add_argument("--clusters", nargs="*")
+    p.add_argument("--llm-entity-mode", choices=["raw", "gazetteer"])
+    p.add_argument("--llm-add-cooccurrence", action="store_true", default=None)
     a = p.parse_args(argv)
     stats = build(a.corpus, a.name, a.extractor, a.edge_vectors, a.chunk_strategy, a.embedding_model,
-                  a.max_words, a.limit_docs, a.clusters)
+                  a.max_words, a.limit_docs, a.clusters, llm_entity_mode=a.llm_entity_mode,
+                  llm_add_cooccurrence=a.llm_add_cooccurrence)
     print(json.dumps({k: stats[k] for k in ("index_version", "documents", "chunks", "times_s")},
                      ensure_ascii=False))
     print(json.dumps(stats["graph"], ensure_ascii=False)[:600])

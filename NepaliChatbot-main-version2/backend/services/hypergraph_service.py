@@ -100,6 +100,8 @@ class HyperGraphService:
         progress: Optional[Callable[[int, int], None]] = None,
         extract_workers: int = 1,
         extract_base_urls: Optional[List[str]] = None,
+        llm_entity_mode: str = "raw",
+        llm_add_cooccurrence: bool = False,
     ) -> Dict:
         """Extract entities and facts from chunks and add them to the graph.
 
@@ -142,7 +144,8 @@ class HyperGraphService:
             self.chunks[key] = {k: chunk.get(k) for k in
                                 ("text", "doc_id", "title", "source", "page", "chunk_index")}
             if extractor == "llm":
-                edges, stats = ee.extract_llm(chunk, gazetteer, generate_fn, cache, llm_model)
+                edges, stats = ee.extract_llm(chunk, gazetteer, generate_fn, cache, llm_model,
+                                             llm_entity_mode, llm_add_cooccurrence, link_topic)
                 stats = {k: v for k, v in stats.items() if k != "error"}
             elif extractor == "basic":
                 edges, stats = ee.extract_cooccurrence(chunk, None, "basic", link_topic=False)
