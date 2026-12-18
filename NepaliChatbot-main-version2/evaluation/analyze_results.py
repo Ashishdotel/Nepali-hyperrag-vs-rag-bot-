@@ -40,8 +40,11 @@ from evaluation.experiment import read_jsonl  # noqa: E402
 ANSWER_METRICS = ["answer_correct", "exact_match", "token_f1", "contains_gold", "answer_support",
                   "refusal_correct"]
 RETRIEVAL_METRICS = ["recall@1", "recall@3", "recall@5", "precision@1", "precision@3", "precision@5",
-                     "mrr", "doc_hit", "evidence_hit"]
-SIGNIFICANCE_METRICS = ["answer_correct", "token_f1", "exact_match", "recall@5", "mrr", "doc_hit"]
+                     "all_gold@1", "all_gold@3", "all_gold@5", "mrr", "doc_hit", "evidence_hit"]
+# Holm correction is applied per metric (over the system pairs), so adding a
+# metric does not change the p-values of the others.
+SIGNIFICANCE_METRICS = ["answer_correct", "token_f1", "exact_match", "recall@3", "recall@5", "all_gold@3",
+                        "mrr", "doc_hit"]
 MIN_PAIRS = 30
 
 FAILURE_ORDER = [
@@ -339,7 +342,8 @@ def _write(run_dir: str, summary: Dict, fail_rows: List[Dict], examples, systems
 
 def print_main_table(summary: Dict) -> None:
     gen = summary["generated_answers"]
-    cols = (["answer_correct", "token_f1", "exact_match"] if gen else []) + ["recall@1", "recall@5", "mrr", "doc_hit"]
+    cols = (["answer_correct", "token_f1", "exact_match"] if gen else []) + ["recall@1", "recall@3", "recall@5",
+                                                                          "all_gold@3", "mrr", "doc_hit"]
     print(f"\n{'system':24s}" + "".join(f"{c:>15s}" for c in cols) + f"{'total_ms(med)':>15s}")
     for s, o in summary["overall"].items():
         vals = [o["automatic"].get(c, {}).get("mean") for c in cols]

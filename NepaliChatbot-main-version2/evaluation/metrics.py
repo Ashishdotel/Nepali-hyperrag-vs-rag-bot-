@@ -109,6 +109,8 @@ def retrieval_metrics(retrieved_doc_ids: Sequence[str], retrieved_texts: Sequenc
     recall@k     share of gold documents among the first k passages
     precision@k  share of the first k passages that come from a gold document
     mrr          1 / rank of the first passage from a gold document
+    all_gold@k   1 if every gold document is among the first k passages
+                 (for multi-hop: all hops found within a small budget)
     doc_hit      1 if every gold document is among the retrieved passages
     evidence_hit share of gold evidence sentences found in the retrieved text
     Unanswerable questions have no gold documents; their retrieval metrics
@@ -120,6 +122,7 @@ def retrieval_metrics(retrieved_doc_ids: Sequence[str], retrieved_texts: Sequenc
         for k in ks:
             out[f"recall@{k}"] = None
             out[f"precision@{k}"] = None
+            out[f"all_gold@{k}"] = None
         out.update({"mrr": None, "doc_hit": None, "evidence_hit": None, "gold_rank": None})
         return out
     gold_set = set(gold)
@@ -127,6 +130,7 @@ def retrieval_metrics(retrieved_doc_ids: Sequence[str], retrieved_texts: Sequenc
         top = list(retrieved_doc_ids[:k])
         out[f"recall@{k}"] = len(gold_set & set(top)) / len(gold_set)
         out[f"precision@{k}"] = (sum(1 for d in top if d in gold_set) / k) if k else None
+        out[f"all_gold@{k}"] = float(gold_set <= set(top))
     first = next((i for i, d in enumerate(retrieved_doc_ids, start=1) if d in gold_set), None)
     out["gold_rank"] = first
     out["mrr"] = 1.0 / first if first else 0.0

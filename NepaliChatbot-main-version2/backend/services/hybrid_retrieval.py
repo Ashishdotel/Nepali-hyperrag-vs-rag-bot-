@@ -197,7 +197,7 @@ def retrieve_hybrid(query: str, k: Optional[int] = None, store_dir: Optional[str
                     rrf_k: Optional[int] = None, vector_weight: Optional[float] = None,
                     candidates: Optional[int] = None, graph: Optional[HyperGraphService] = None,
                     hops: Optional[int] = None, expand_limit: Optional[int] = None,
-                    seed_k: Optional[int] = None) -> List[Dict]:
+                    seed_k: Optional[int] = None, entity_weight: Optional[float] = None) -> List[Dict]:
     """Hybrid RAG: fuse vector passages and hypergraph passages into k passages."""
     k = k or (settings.rag_top_k + settings.hypergraph_expand_limit)
     candidates = candidates or k
@@ -209,7 +209,7 @@ def retrieve_hybrid(query: str, k: Optional[int] = None, store_dir: Optional[str
     vec = retrieve_vector(query, k=candidates, store_dir=store_dir, query_vector=query_vector)
     hyp = retrieve_hypergraph(query, top_k=seed_k, hops=hops, expand_limit=expand_limit,
                               passages=candidates, store_dir=store_dir,
-                              query_vector=query_vector, graph=graph)
+                              query_vector=query_vector, graph=graph, entity_weight=entity_weight)
     out = fuse(vec, hyp, k, method=method, rrf_k=rrf_k, vector_weight=vector_weight)
     both = sum(1 for r in out if len(r["found_by"]) == 2)
     logger.info(f"Hybrid ({method}): {len(out)} passages, {both} from both retrievers, "
