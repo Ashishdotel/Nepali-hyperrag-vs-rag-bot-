@@ -136,6 +136,42 @@ def test_parallel_llm_extraction_matches_sequential(tmp_path):
     assert s1["llm_calls"] == 4
 
 
+def test_llm_entities_mapped_onto_corpus_names_in_gazetteer_mode(tmp_path):
+    raw = json.dumps({"facts": [
+        # "काठमाडौं नेपाल" is not a title but names two known entities
+        {"statement": "s1", "relation": "r", "entities": ["काठमाडौं नेपाल"],
+         "evidence": "काठमाडौं नेपालको राजधानी हो।"},
+        # only an entity the corpus does not know: dropped in gazetteer mode
+        {"statement": "s2", "relation": "r", "entities": ["सहर"], "evidence": "यो सहर बागमती प्रदेशमा पर्छ।"},
+        # a case ending on a known title is resolved
+        {"statement": "s3", "relation": "r", "entities": ["बागमती प्रदेशमा"],
+         "evidence": "यो सहर बागमती प्रदेशमा पर्छ।"},
+    ]}, ensure_ascii=False)
+    chunk = CHUNKS[0]
+    gaz = ee.Gazetteer.from_chunks(CHUNKS)
+
+    def build(mode, cooc):
+        g = HyperGraphService(graph_path=str(tmp_path / f"{mode}{cooc}.json"))
+        s = g.add_document_chunks([chunk], replace=True, extractor="llm", generate_fn=fake_llm([raw]),
+                                  llm_model="m", gazetteer=gaz, llm_entity_mode=mode, llm_add_cooccurrence=cooc)
+        return g, s
+
+    g_raw, s_raw = build("raw", False)
+    assert s_raw["facts_kept"] == 3
+    assert any(ee.canonical_key("सहर") in e["nodes"] for e in g_raw.hyperedges)  # unknown node kept
+
+    g_gaz, s_gaz = build("gazetteer", False)
+    assert s_gaz["facts_kept"] == 2 and s_gaz["dropped_no_supported_entity"] == 1
+    nodes = [set(e["nodes"]) for e in g_gaz.hyperedges]
+    assert {ee.canonical_key("काठमाडौं"), ee.canonical_key("नेपाल")} in nodes
+    assert {ee.canonical_key("बागमती प्रदेश")} in nodes
+    assert all(n in gaz.labels or n in gaz.alias_to_key.values() for e in nodes for n in e)
+
+    g_both, s_both = build("gazetteer", True)
+    kinds = [e["kind"] for e in g_both.hyperedges]
+    assert kinds.count("fact") == 2 and kinds.count("cooccurrence") == s_both["cooccurrence_added"] > 0
+
+
 def test_llm_invalid_json_falls_back_to_gazetteer(tmp_path):
     g = HyperGraphService(graph_path=str(tmp_path / "g.json"))
     s = g.add_document_chunks([CHUNKS[1]], replace=True, extractor="llm", generate_fn=fake_llm(["not json"]),
