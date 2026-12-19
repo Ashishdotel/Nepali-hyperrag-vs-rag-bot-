@@ -594,3 +594,64 @@ Run `b10-fact-ver75-test-20261220-013602` - index `bge-m3-llm-norm-cooc`, split 
 | all_gold@10 | hyperrag vs rag | -0.107 | [-0.240, +0.027] | 0.190 | 0.381 |
 | all_gold@10 | hybrid vs rag | +0.027 | [-0.093, +0.147] | 0.826 | 0.826 |
 
+
+---
+
+# Answer generation on the 75 verified test questions (entity-graph index, 5 passages)
+
+- Generator: gemma3:12b (same model files as before), temperature 0, seed 42, max 1024 tokens, prompt
+  `answer-ne-v1`, identical for all three systems; run on the PC's Ollama 0.40.22 on CPU (about 30 s per answer,
+  225 answers, 01:41-03:29 local). Same dev-tuned retrieval settings; no retuning. 0 errors.
+- Retrieval metrics of this run equal the retrieval-only run on the same 75 questions (sanity check).
+- Automatic answer metrics only (no LLM judge yet): answer_correct = gold answer (or alias) contained in the
+  answer and not a refusal; exact_match and token_f1 after Nepali normalisation.
+- Folder `gen-ver75-ent-test-20261220-014110`.
+
+| System | answer_correct | exact_match | token_f1 | refusals ("थाहा छैन") |
+|---|---|---|---|---|
+| RAG (rerank) | 0.253 | 0.173 | 0.351 | 20 / 75 |
+| HyperRAG | 0.227 | 0.173 | 0.302 | 23 / 75 |
+| Hybrid | 0.253 | 0.187 | 0.315 | 20 / 75 |
+
+**No answer-metric difference vs RAG is significant** (paired, Holm over the two comparisons; smallest p_Holm 0.77).
+
+Where the errors come from (answer_correct split by whether all 3 gold documents were in the 5 passages):
+
+| System | all 3 retrieved | chain incomplete |
+|---|---|---|
+| RAG | 0.53 (n=19) | 0.16 (n=56) |
+| HyperRAG | 0.75 (n=16) | 0.09 (n=59) |
+| Hybrid | 0.57 (n=21) | 0.13 (n=54) |
+
+When the full chain is retrieved, the LLM answers correctly about half to three quarters of the time; when it is not,
+it rarely does. So answer quality on hard multi-hop questions is limited mainly by retrieval of the complete chain,
+which none of the systems does well at 5 passages. (The HyperRAG 0.75 rests on 16 questions; descriptive only.)
+
+## Full tables
+Run `gen-ver75-ent-test-20261220-014110` - index `bge-m3`, split test, n = 75
+
+| System | answer_correct | exact_match | token_f1 | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|---|---|---|
+| rag | 0.253 | 0.173 | 0.351 | 0.489 | 0.604 | 0.067 | 0.253 | 0.253 | 0.830 |
+| hyperrag | 0.227 | 0.173 | 0.302 | 0.502 | 0.591 | 0.093 | 0.213 | 0.213 | 0.880 |
+| hybrid | 0.253 | 0.187 | 0.315 | 0.529 | 0.653 | 0.093 | 0.280 | 0.280 | 0.853 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| answer_correct | hyperrag vs rag | -0.027 | [-0.120, +0.067] | 0.787 | 1.000 |
+| answer_correct | hybrid vs rag | +0.000 | [-0.093, +0.093] | 1.000 | 1.000 |
+| exact_match | hyperrag vs rag | +0.000 | [-0.093, +0.093] | 1.000 | 1.000 |
+| exact_match | hybrid vs rag | +0.013 | [-0.067, +0.107] | 1.000 | 1.000 |
+| token_f1 | hyperrag vs rag | -0.049 | [-0.156, +0.059] | 0.385 | 0.770 |
+| token_f1 | hybrid vs rag | -0.035 | [-0.132, +0.061] | 0.476 | 0.770 |
+| recall@3 | hyperrag vs rag | +0.013 | [-0.049, +0.080] | 0.784 | 0.784 |
+| recall@3 | hybrid vs rag | +0.040 | [-0.013, +0.093] | 0.185 | 0.370 |
+| recall@5 | hyperrag vs rag | -0.013 | [-0.084, +0.062] | 0.816 | 0.816 |
+| recall@5 | hybrid vs rag | +0.049 | [-0.013, +0.111] | 0.162 | 0.324 |
+| all_gold@3 | hyperrag vs rag | +0.027 | [-0.040, +0.107] | 0.724 | 1.000 |
+| all_gold@3 | hybrid vs rag | +0.027 | [-0.040, +0.107] | 0.722 | 1.000 |
+| all_gold@5 | hyperrag vs rag | -0.040 | [-0.147, +0.067] | 0.625 | 1.000 |
+| all_gold@5 | hybrid vs rag | +0.027 | [-0.067, +0.120] | 0.781 | 1.000 |
+| mrr | hyperrag vs rag | +0.050 | [-0.018, +0.119] | 0.172 | 0.343 |
+| mrr | hybrid vs rag | +0.023 | [-0.051, +0.099] | 0.575 | 0.575 |
+
