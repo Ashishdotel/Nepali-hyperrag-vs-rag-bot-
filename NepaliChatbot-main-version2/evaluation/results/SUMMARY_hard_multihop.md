@@ -215,3 +215,128 @@ Run `hard-fact-test-test-20261219-215010` - index `bge-m3-llm-norm-cooc`, split 
 | mrr | hyperrag vs rag | +0.003 | [-0.083, +0.102] | 1.000 | 1.000 |
 | mrr | hybrid vs rag | -0.023 | [-0.109, +0.070] | 0.723 | 1.000 |
 
+
+---
+
+# v2: `multihop_hard_v2.json` (111 questions, test split 93), retrieval only
+
+**All numbers: auto-checked, not human-reviewed.** v2 = the 52 questions above (unchanged, byte-identical records)
+plus 59 new LLM-drafted 3-document test questions (mh-hard-053 to mh-hard-111), all `verified: false`.
+Test split: 93 questions, 91 of them 3-document chains. Dev split unchanged (18) and not re-run.
+
+- Same setup as the v1 run: same two indexes, same `systems.json` files (dev-tuned in the earlier round),
+  same budget, bge-m3 on the PC's Ollama 0.40.22 (CPU), `--no-generate --allow-unverified`. **No retuning.**
+- Reproducibility check: for the 34 test questions shared with v1, every system on both indexes retrieved
+  exactly the same documents as in the v1 run (34/34 identical lists).
+- Tests as above: paired bootstrap CI + permutation p vs RAG, Holm over the two comparisons per metric.
+- Result folders: `hardv2-ent-test-test-20261219-222509`, `hardv2-fact-test-test-20261219-222533`
+  (logs `hardv2-*.log`).
+
+## v2 main table, test split (93), auto-checked, not human-reviewed
+
+R@3 / R@5 / all-gold@3 / all-gold@5 / MRR
+
+| System | Entity graph index | Fact graph index |
+|---|---|---|
+| RAG (rerank) | 0.522 / 0.640 / 0.108 / 0.301 / 0.849 | same |
+| HyperRAG | 0.543 / 0.625 / 0.140 / 0.258 / 0.898 | 0.536 / 0.651 / 0.108 / 0.301 / 0.888 |
+| Hybrid | 0.572 / 0.694 / 0.151 / 0.355 / 0.871 | 0.547 / 0.683 / 0.129 / 0.333 / 0.845 |
+
+3-document subset (91): RAG 0.516 / 0.637 / 0.099 / 0.297 / 0.846; HyperRAG (entity) 0.538 / 0.623 / 0.132 /
+0.253 / 0.896; Hybrid (entity) 0.568 / 0.692 / 0.143 / 0.352 / 0.874; HyperRAG (fact) 0.531 / 0.648 / 0.099 /
+0.297 / 0.885; Hybrid (fact) 0.542 / 0.681 / 0.121 / 0.330 / 0.847.
+
+**No difference vs RAG is significant after Holm** (all 93, and the 3-document subset, on both indexes).
+Closest: Hybrid (entity graph) R@3 +0.050, 95% CI [+0.004, +0.097], p 0.046 uncorrected, p_Holm 0.092;
+Hybrid (entity graph) R@5 +0.054, CI [+0.004, +0.108], p_Holm 0.139. HyperRAG MRR +0.048 (entity) / +0.038
+(fact), not significant. With 93 questions the effects shrank compared with v1 (34): the v1 gaps of about +0.15
+in all-gold@5 for Hybrid are +0.05 / +0.03 here, so the v1 trend was partly small-sample noise.
+Direction is stable: Hybrid >= RAG on every recall metric on both indexes; HyperRAG mainly gains MRR.
+
+## v2 full tables, all 93 test questions
+Run `hardv2-ent-test-test-20261219-222509` - index `bge-m3`, split test, n = 93
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.522 | 0.640 | 0.108 | 0.301 | 0.301 | 0.849 |
+| hyperrag | 0.543 | 0.625 | 0.140 | 0.258 | 0.258 | 0.898 |
+| hybrid | 0.572 | 0.694 | 0.151 | 0.355 | 0.355 | 0.871 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | hyperrag vs rag | +0.022 | [-0.032, +0.075] | 0.533 | 0.533 |
+| recall@3 | hybrid vs rag | +0.050 | [+0.004, +0.097] | 0.046 | 0.092 |
+| recall@5 | hyperrag vs rag | -0.014 | [-0.075, +0.050] | 0.746 | 0.746 |
+| recall@5 | hybrid vs rag | +0.054 | [+0.004, +0.108] | 0.069 | 0.139 |
+| all_gold@3 | hyperrag vs rag | +0.032 | [-0.032, +0.097] | 0.538 | 0.684 |
+| all_gold@3 | hybrid vs rag | +0.043 | [-0.022, +0.108] | 0.342 | 0.684 |
+| all_gold@5 | hyperrag vs rag | -0.043 | [-0.140, +0.054] | 0.535 | 0.623 |
+| all_gold@5 | hybrid vs rag | +0.054 | [-0.022, +0.140] | 0.311 | 0.623 |
+| mrr | hyperrag vs rag | +0.048 | [-0.007, +0.107] | 0.109 | 0.219 |
+| mrr | hybrid vs rag | +0.022 | [-0.042, +0.089] | 0.541 | 0.541 |
+
+Run `hardv2-fact-test-test-20261219-222533` - index `bge-m3-llm-norm-cooc`, split test, n = 93
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.522 | 0.640 | 0.108 | 0.301 | 0.301 | 0.849 |
+| hyperrag | 0.536 | 0.651 | 0.108 | 0.301 | 0.301 | 0.888 |
+| hybrid | 0.547 | 0.683 | 0.129 | 0.333 | 0.333 | 0.845 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | hyperrag vs rag | +0.014 | [-0.032, +0.061] | 0.660 | 0.671 |
+| recall@3 | hybrid vs rag | +0.025 | [-0.022, +0.068] | 0.336 | 0.671 |
+| recall@5 | hyperrag vs rag | +0.011 | [-0.050, +0.075] | 0.835 | 0.835 |
+| recall@5 | hybrid vs rag | +0.043 | [-0.007, +0.097] | 0.145 | 0.290 |
+| all_gold@3 | hyperrag vs rag | +0.000 | [-0.054, +0.065] | 1.000 | 1.000 |
+| all_gold@3 | hybrid vs rag | +0.022 | [-0.043, +0.086] | 0.756 | 1.000 |
+| all_gold@5 | hyperrag vs rag | +0.000 | [-0.108, +0.108] | 1.000 | 1.000 |
+| all_gold@5 | hybrid vs rag | +0.032 | [-0.054, +0.118] | 0.615 | 1.000 |
+| mrr | hyperrag vs rag | +0.038 | [-0.021, +0.099] | 0.226 | 0.451 |
+| mrr | hybrid vs rag | -0.004 | [-0.064, +0.056] | 0.911 | 0.911 |
+
+## v2 full tables, 3-document subset only (91)
+
+Run `hardv2-ent-test-test-20261219-222509` - index `bge-m3`, split test, n = 91
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.516 | 0.637 | 0.099 | 0.297 | 0.297 | 0.846 |
+| hyperrag | 0.538 | 0.623 | 0.132 | 0.253 | 0.253 | 0.896 |
+| hybrid | 0.568 | 0.692 | 0.143 | 0.352 | 0.352 | 0.874 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | hyperrag vs rag | +0.022 | [-0.033, +0.077] | 0.533 | 0.533 |
+| recall@3 | hybrid vs rag | +0.051 | [+0.004, +0.099] | 0.053 | 0.105 |
+| recall@5 | hyperrag vs rag | -0.015 | [-0.077, +0.051] | 0.744 | 0.744 |
+| recall@5 | hybrid vs rag | +0.055 | [+0.004, +0.110] | 0.069 | 0.139 |
+| all_gold@3 | hyperrag vs rag | +0.033 | [-0.033, +0.099] | 0.549 | 0.688 |
+| all_gold@3 | hybrid vs rag | +0.044 | [-0.022, +0.110] | 0.344 | 0.688 |
+| all_gold@5 | hyperrag vs rag | -0.044 | [-0.154, +0.066] | 0.543 | 0.617 |
+| all_gold@5 | hybrid vs rag | +0.055 | [-0.022, +0.143] | 0.309 | 0.617 |
+| mrr | hyperrag vs rag | +0.049 | [-0.008, +0.108] | 0.104 | 0.208 |
+| mrr | hybrid vs rag | +0.027 | [-0.038, +0.093] | 0.437 | 0.437 |
+
+Run `hardv2-fact-test-test-20261219-222533` - index `bge-m3-llm-norm-cooc`, split test, n = 91
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.516 | 0.637 | 0.099 | 0.297 | 0.297 | 0.846 |
+| hyperrag | 0.531 | 0.648 | 0.099 | 0.297 | 0.297 | 0.885 |
+| hybrid | 0.542 | 0.681 | 0.121 | 0.330 | 0.330 | 0.847 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | hyperrag vs rag | +0.015 | [-0.033, +0.066] | 0.660 | 0.675 |
+| recall@3 | hybrid vs rag | +0.026 | [-0.022, +0.070] | 0.337 | 0.675 |
+| recall@5 | hyperrag vs rag | +0.011 | [-0.051, +0.077] | 0.827 | 0.827 |
+| recall@5 | hybrid vs rag | +0.044 | [-0.007, +0.099] | 0.145 | 0.290 |
+| all_gold@3 | hyperrag vs rag | +0.000 | [-0.055, +0.066] | 1.000 | 1.000 |
+| all_gold@3 | hybrid vs rag | +0.022 | [-0.044, +0.088] | 0.760 | 1.000 |
+| all_gold@5 | hyperrag vs rag | +0.000 | [-0.110, +0.110] | 1.000 | 1.000 |
+| all_gold@5 | hybrid vs rag | +0.033 | [-0.044, +0.121] | 0.607 | 1.000 |
+| mrr | hyperrag vs rag | +0.039 | [-0.023, +0.099] | 0.222 | 0.445 |
+| mrr | hybrid vs rag | +0.001 | [-0.060, +0.061] | 1.000 | 1.000 |
+
