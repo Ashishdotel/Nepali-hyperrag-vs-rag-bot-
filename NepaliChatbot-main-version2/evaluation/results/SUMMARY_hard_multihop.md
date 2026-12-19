@@ -340,3 +340,89 @@ Run `hardv2-fact-test-test-20261219-222533` - index `bge-m3-llm-norm-cooc`, spli
 | mrr | hyperrag vs rag | +0.039 | [-0.023, +0.099] | 0.222 | 0.445 |
 | mrr | hybrid vs rag | +0.001 | [-0.060, +0.061] | 1.000 | 1.000 |
 
+
+---
+
+# v2, human-checked sample: 32 verified test questions, retrieval only
+
+**Human-checked, small sample.** A person (Kushal) reviewed 40 test questions drawn at random from v2
+(mh-hard-009 and mh-hard-010 excluded from the draw because of known defects) on 2026-12-19. The review sheet was
+saved at 22:58:46 local time; the review took about 12 minutes for 40 rows (about 18 s per row), which is
+quick for three-passage chains, so treat it as a light check rather than a full audit.
+
+- Outcome: 32 yes, 8 no, 0 blank. All 32 accepted questions are 3-document chains (10 from v1, 22 new).
+- Rejection reasons, as written by the reviewer:
+  mh-hard-008 step 2/3 branch and language-family link inconsistent;
+  mh-hard-023 step 2 describes Andhra Pradesh, not the landlocked state asked about;
+  mh-hard-026 step 1 names two merging parties, step 2 switches to a different party;
+  mh-hard-045 step 2 describes the dynasty, not the associated farming caste group;
+  mh-hard-051 step 3 missing (2-document question);
+  mh-hard-066 question does not uniquely identify the other sour fruit;
+  mh-hard-071 step 1 does not establish the link to Sindhuli district;
+  mh-hard-085 step 1 does not connect the monument to the film or actor.
+- So about 20% of auto-checked questions failed review (8/40, Wilson 95% CI 10%-35%). The auto-checked v2
+  numbers above therefore include a sizeable share of flawed questions.
+- Dataset: `evaluation/datasets/multihop_hard_v2_checked.json` = v2 with `verified: true`, `verified_by`,
+  `verified_date` on the 32 accepted rows only; `multihop_hard_v2.json` unchanged. Sheet copied to
+  `evaluation/datasets/multihop_hard_check40_checked.csv`.
+- Run: same indexes and dev-tuned `systems.json` files, no retuning, `--no-generate`, **without**
+  `--allow-unverified` (config records `verified_only: true`, 32 questions).
+  Folders `hardv2chk-ent-test-test-20261219-225950`, `hardv2chk-fact-test-test-20261219-225959`.
+
+## Human-checked test questions (32)
+
+R@3 / R@5 / all-gold@3 / all-gold@5 / MRR
+
+| System | Entity graph index | Fact graph index |
+|---|---|---|
+| RAG (rerank) | 0.542 / 0.656 / 0.094 / 0.344 / 0.844 | same |
+| HyperRAG | 0.552 / 0.667 / 0.156 / 0.344 / 0.914 | 0.552 / 0.698 / 0.156 / 0.406 / 0.912 |
+| Hybrid | 0.583 / 0.740 / 0.156 / 0.469 / 0.901 | 0.562 / 0.729 / 0.188 / 0.438 / 0.867 |
+
+**No difference vs RAG is significant after Holm** (smallest p_Holm 0.24: Hybrid R@5 +0.083 on the entity graph,
+CI [+0.010, +0.177]). Direction matches the 93-question auto-checked run (Hybrid and HyperRAG at or above RAG on every
+metric here), but with n = 32 only effects of roughly 0.15 or more could be detected.
+
+## Full tables
+Run `hardv2chk-ent-test-test-20261219-225950` - index `bge-m3`, split test, n = 32
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.542 | 0.656 | 0.094 | 0.344 | 0.344 | 0.844 |
+| hyperrag | 0.552 | 0.667 | 0.156 | 0.344 | 0.344 | 0.914 |
+| hybrid | 0.583 | 0.740 | 0.156 | 0.469 | 0.469 | 0.901 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | hyperrag vs rag | +0.010 | [-0.094, +0.125] | 1.000 | 1.000 |
+| recall@3 | hybrid vs rag | +0.042 | [-0.042, +0.125] | 0.483 | 0.966 |
+| recall@5 | hyperrag vs rag | +0.010 | [-0.094, +0.135] | 1.000 | 1.000 |
+| recall@5 | hybrid vs rag | +0.083 | [+0.010, +0.177] | 0.120 | 0.241 |
+| all_gold@3 | hyperrag vs rag | +0.062 | [-0.094, +0.219] | 0.685 | 1.000 |
+| all_gold@3 | hybrid vs rag | +0.062 | [-0.094, +0.219] | 0.681 | 1.000 |
+| all_gold@5 | hyperrag vs rag | +0.000 | [-0.156, +0.188] | 1.000 | 1.000 |
+| all_gold@5 | hybrid vs rag | +0.125 | [+0.000, +0.281] | 0.226 | 0.453 |
+| mrr | hyperrag vs rag | +0.070 | [-0.023, +0.180] | 0.253 | 0.506 |
+| mrr | hybrid vs rag | +0.057 | [-0.042, +0.172] | 0.403 | 0.506 |
+
+Run `hardv2chk-fact-test-test-20261219-225959` - index `bge-m3-llm-norm-cooc`, split test, n = 32
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.542 | 0.656 | 0.094 | 0.344 | 0.344 | 0.844 |
+| hyperrag | 0.552 | 0.698 | 0.156 | 0.406 | 0.406 | 0.912 |
+| hybrid | 0.562 | 0.729 | 0.188 | 0.438 | 0.438 | 0.867 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | hyperrag vs rag | +0.010 | [-0.094, +0.115] | 1.000 | 1.000 |
+| recall@3 | hybrid vs rag | +0.021 | [-0.073, +0.115] | 0.836 | 1.000 |
+| recall@5 | hyperrag vs rag | +0.042 | [-0.073, +0.167] | 0.622 | 0.622 |
+| recall@5 | hybrid vs rag | +0.073 | [+0.000, +0.167] | 0.179 | 0.359 |
+| all_gold@3 | hyperrag vs rag | +0.062 | [-0.094, +0.219] | 0.697 | 0.913 |
+| all_gold@3 | hybrid vs rag | +0.094 | [-0.062, +0.250] | 0.456 | 0.913 |
+| all_gold@5 | hyperrag vs rag | +0.062 | [-0.125, +0.250] | 0.759 | 0.759 |
+| all_gold@5 | hybrid vs rag | +0.094 | [-0.031, +0.219] | 0.372 | 0.743 |
+| mrr | hyperrag vs rag | +0.069 | [-0.025, +0.178] | 0.253 | 0.506 |
+| mrr | hybrid vs rag | +0.023 | [-0.062, +0.117] | 0.749 | 0.749 |
+
