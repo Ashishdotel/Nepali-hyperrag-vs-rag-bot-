@@ -24,6 +24,7 @@ from evaluation.analyze_results import _metric, load_run  # noqa: E402
 
 TABLE_METRICS = ["recall@3", "recall@5", "all_gold@3", "all_gold@5", "doc_hit", "mrr"]
 TEST_METRICS = ["recall@3", "recall@5", "all_gold@3", "all_gold@5", "mrr"]
+ANSWER_METRICS = ["answer_correct", "exact_match", "token_f1"]  # added when the run generated answers
 BASELINE = "rag"
 
 
@@ -48,9 +49,12 @@ def _vals(by_q, qids, metric):
 
 
 def report(run_dir: str, keep=None, extra_ks=()) -> str:
+    config, records = load_run(run_dir)
     table_metrics = TABLE_METRICS + [f"{m}@{k}" for k in extra_ks for m in ("recall", "all_gold")]
     test_metrics = TEST_METRICS + [f"{m}@{k}" for k in extra_ks for m in ("recall", "all_gold")]
-    config, records = load_run(run_dir)
+    if config["llm"].get("generate"):
+        table_metrics = ANSWER_METRICS + table_metrics
+        test_metrics = ANSWER_METRICS + test_metrics
     systems = [s["name"] for s in config["systems"]]
     by_q = {s: {r["question_id"]: r for r in records[s] if r["status"] == "ok"} for s in systems}
     qids = sorted(set.intersection(*(set(v) for v in by_q.values())))
