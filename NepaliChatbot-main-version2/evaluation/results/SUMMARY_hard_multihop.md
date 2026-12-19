@@ -511,3 +511,86 @@ Run `hardv2ver75-fact-test-test-20261219-230732` - index `bge-m3-llm-norm-cooc`,
 | mrr | hyperrag vs rag | +0.046 | [-0.025, +0.117] | 0.210 | 0.421 |
 | mrr | hybrid vs rag | -0.002 | [-0.071, +0.064] | 0.979 | 0.979 |
 
+
+---
+
+# Extra analysis: 10-passage budget on the 75 verified test questions (retrieval only)
+
+**Extra analysis on a test set that has already been seen** (the 5-passage results above were looked at first).
+Not part of the pre-planned comparison; treat as exploratory. Questions: the same 75 human-checked test questions.
+
+- Systems: the dev-tuned settings scaled to 10 passages without any new tuning: RAG k=10 with lexical rerank;
+  HyperRAG seed_k and expand_limit doubled (entity graph 4+6, fact graph 6+4), entity_weight 0.3; Hybrid RRF
+  with k=10 and 20 candidates per retriever. Files `evaluation/results/budget10-*/systems.json`.
+- recall@10 / all_gold@10 computed from the stored ranking (`subset_report --ks 10`; checked to reproduce
+  the stored recall@3/@5 and all_gold@5 exactly). all_gold@10 = doc_hit here.
+- Folders `b10-ent-ver75-test-20261220-013541`, `b10-fact-ver75-test-20261220-013602`.
+
+R@10 / all-gold@10 / MRR (budget 10):
+
+| System | Entity graph index | Fact graph index |
+|---|---|---|
+| RAG (rerank) | 0.733 / 0.440 / 0.843 | same |
+| HyperRAG | 0.684 / 0.373 / 0.888 | 0.667 / 0.333 / 0.878 |
+| Hybrid | 0.729 / 0.453 / 0.829 | 0.729 / 0.467 / 0.820 |
+
+- Doubling the budget raises the share of fully retrieved chains for every system (all-gold 0.25 -> 0.44 for RAG).
+- The graph systems do **not** gain more than RAG from the larger budget: HyperRAG is below RAG on R@10
+  (-0.05 entity, -0.07 fact; fact p 0.043 uncorrected, p_Holm 0.086) and Hybrid is level with RAG.
+  No difference vs RAG is significant after Holm. On the fact graph, the wider candidate pool lowers Hybrid's
+  top-5 (all_gold@5 -0.08, p_Holm 0.056), which shows the fusion settings tuned for budget 5 do not transfer
+  unchanged.
+- So the 5-passage conclusion is not an artefact of a too-small budget: graph expansion does not recover the
+  missing chain documents better than dense retrieval with more passages.
+
+## Full tables (budget 10)
+Run `b10-ent-ver75-test-20261220-013541` - index `bge-m3`, split test, n = 75
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr | recall@10 | all_gold@10 |
+|---|---|---|---|---|---|---|---|---|
+| rag | 0.498 | 0.618 | 0.067 | 0.253 | 0.440 | 0.843 | 0.733 | 0.440 |
+| hyperrag | 0.511 | 0.582 | 0.093 | 0.267 | 0.373 | 0.888 | 0.684 | 0.373 |
+| hybrid | 0.484 | 0.604 | 0.093 | 0.267 | 0.453 | 0.829 | 0.729 | 0.453 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | hyperrag vs rag | +0.013 | [-0.040, +0.071] | 0.754 | 1.000 |
+| recall@3 | hybrid vs rag | -0.013 | [-0.067, +0.036] | 0.729 | 1.000 |
+| recall@5 | hyperrag vs rag | -0.036 | [-0.098, +0.031] | 0.360 | 0.721 |
+| recall@5 | hybrid vs rag | -0.013 | [-0.067, +0.040] | 0.754 | 0.754 |
+| all_gold@3 | hyperrag vs rag | +0.027 | [-0.053, +0.107] | 0.750 | 1.000 |
+| all_gold@3 | hybrid vs rag | +0.027 | [-0.040, +0.107] | 0.724 | 1.000 |
+| all_gold@5 | hyperrag vs rag | +0.013 | [-0.080, +0.120] | 1.000 | 1.000 |
+| all_gold@5 | hybrid vs rag | +0.013 | [-0.053, +0.080] | 1.000 | 1.000 |
+| mrr | hyperrag vs rag | +0.045 | [-0.017, +0.108] | 0.169 | 0.338 |
+| mrr | hybrid vs rag | -0.014 | [-0.080, +0.051] | 0.683 | 0.683 |
+| recall@10 | hyperrag vs rag | -0.049 | [-0.107, +0.004] | 0.129 | 0.259 |
+| recall@10 | hybrid vs rag | -0.004 | [-0.058, +0.049] | 1.000 | 1.000 |
+| all_gold@10 | hyperrag vs rag | -0.067 | [-0.187, +0.053] | 0.383 | 0.766 |
+| all_gold@10 | hybrid vs rag | +0.013 | [-0.107, +0.133] | 1.000 | 1.000 |
+
+Run `b10-fact-ver75-test-20261220-013602` - index `bge-m3-llm-norm-cooc`, split test, n = 75
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr | recall@10 | all_gold@10 |
+|---|---|---|---|---|---|---|---|---|
+| rag | 0.498 | 0.618 | 0.067 | 0.253 | 0.440 | 0.843 | 0.733 | 0.440 |
+| hyperrag | 0.511 | 0.573 | 0.093 | 0.160 | 0.333 | 0.878 | 0.667 | 0.333 |
+| hybrid | 0.467 | 0.569 | 0.067 | 0.173 | 0.467 | 0.820 | 0.729 | 0.467 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | hyperrag vs rag | +0.013 | [-0.040, +0.071] | 0.754 | 0.754 |
+| recall@3 | hybrid vs rag | -0.031 | [-0.080, +0.018] | 0.295 | 0.590 |
+| recall@5 | hyperrag vs rag | -0.044 | [-0.102, +0.013] | 0.165 | 0.165 |
+| recall@5 | hybrid vs rag | -0.049 | [-0.093, -0.009] | 0.042 | 0.083 |
+| all_gold@3 | hyperrag vs rag | +0.027 | [-0.053, +0.107] | 0.750 | 1.000 |
+| all_gold@3 | hybrid vs rag | +0.000 | [-0.080, +0.080] | 1.000 | 1.000 |
+| all_gold@5 | hyperrag vs rag | -0.093 | [-0.187, -0.013] | 0.062 | 0.062 |
+| all_gold@5 | hybrid vs rag | -0.080 | [-0.147, -0.027] | 0.028 | 0.056 |
+| mrr | hyperrag vs rag | +0.035 | [-0.029, +0.099] | 0.295 | 0.589 |
+| mrr | hybrid vs rag | -0.022 | [-0.088, +0.043] | 0.505 | 0.589 |
+| recall@10 | hyperrag vs rag | -0.067 | [-0.124, -0.009] | 0.043 | 0.086 |
+| recall@10 | hybrid vs rag | -0.004 | [-0.058, +0.049] | 1.000 | 1.000 |
+| all_gold@10 | hyperrag vs rag | -0.107 | [-0.240, +0.027] | 0.190 | 0.381 |
+| all_gold@10 | hybrid vs rag | +0.027 | [-0.093, +0.147] | 0.826 | 0.826 |
+
