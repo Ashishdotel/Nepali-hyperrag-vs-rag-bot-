@@ -426,3 +426,88 @@ Run `hardv2chk-fact-test-test-20261219-225959` - index `bge-m3-llm-norm-cooc`, s
 | mrr | hyperrag vs rag | +0.069 | [-0.025, +0.178] | 0.253 | 0.506 |
 | mrr | hybrid vs rag | +0.023 | [-0.062, +0.117] | 0.749 | 0.749 |
 
+
+---
+
+# v2, all human-checked test questions combined: 75 verified (batch 1 + batch 2), retrieval only
+
+- Batch 2: the remaining 52 test questions of v2 (all test rows except batch 1 and mh-hard-009), reviewed by Kushal
+  on 2026-12-19. The blank sheet was created at 23:02:58 and the checked copy saved at 23:06:34 local time, so
+  **about 4 minutes for 52 rows (about 4 s per row)**. That is too fast for a careful three-passage check; report
+  batch 2 as a light check and keep the 32-question batch 1 result alongside.
+- Outcome: 43 yes, 9 no, 0 blank. Rejection reasons (reviewer's words, Nepali):
+  mh-hard-014 दार्जिलिङ र मगधको ऐतिहासिक क्षेत्र मेल खाँदैन;
+  mh-hard-015 जिल्लाको सीमा र झापा–कञ्चनपुर जोड्ने दाबी मिल्दैन;
+  mh-hard-030 गण्डकीलाई सबैभन्दा गहिरो नदी भन्ने दाबी गलत/असमर्थित;
+  mh-hard-050 तेस्रो चरण र उत्तर खाली छन्;
+  mh-hard-062 हिउँचितुवाबाट साइबेरियासम्मको ऐतिहासिक फैलावट जोडिँदैन;
+  mh-hard-064 दोस्रो विश्वयुद्धको अवधि गलत दिइएको छ;
+  mh-hard-081 तेस्रो चरणमा उपत्यका कुन हो भन्ने स्पष्ट छैन;
+  mh-hard-101 तनखमा ६६ पुस्तक हुँदैन; उत्तर बाइबलसँग मिसिएको छ;
+  mh-hard-107 प्रतापसिंह शाह २७ वर्षमा राजा भएको दाबी मिल्दैन.
+- Over both batches 17 of 92 reviewed test questions were rejected (18%).
+- `multihop_hard_v2_checked.json` now has 75 verified questions (32 batch 1 + 43 batch 2, `verified_by` records
+  the batch), all test split, all 3-document chains. Sheet copied to `evaluation/datasets/multihop_hard_check_batch2_checked.csv`.
+- Run: same indexes and dev-tuned `systems.json`, no retuning, `--no-generate`, verified only (config
+  `verified_only: true`, 75 questions). Folders `hardv2ver75-ent-test-test-20261219-230714`,
+  `hardv2ver75-fact-test-test-20261219-230732`.
+
+## Verified test questions (75)
+
+R@3 / R@5 / all-gold@3 / all-gold@5 / MRR
+
+| System | Entity graph index | Fact graph index |
+|---|---|---|
+| RAG (rerank) | 0.489 / 0.604 / 0.067 / 0.253 / 0.830 | same |
+| HyperRAG | 0.502 / 0.591 / 0.093 / 0.213 / 0.880 | 0.498 / 0.618 / 0.067 / 0.267 / 0.876 |
+| Hybrid | 0.529 / 0.653 / 0.093 / 0.280 / 0.853 | 0.502 / 0.640 / 0.080 / 0.253 / 0.828 |
+
+**No difference vs RAG is significant after Holm** (smallest p_Holm 0.32: Hybrid R@5 +0.049 on the entity graph).
+Effects are small: Hybrid gains about +0.04 to +0.05 recall on the entity graph and less on the fact graph;
+HyperRAG gains MRR (+0.05) but not recall. Hard 3-document chains are rarely fully retrieved in 5 passages by any
+system (all-gold@5 0.21-0.28). Conclusion for the thesis: on human-checked hard multi-hop questions, neither
+graph-based system significantly outperforms tuned RAG at a 5-passage budget.
+
+## Full tables
+Run `hardv2ver75-ent-test-test-20261219-230714` - index `bge-m3`, split test, n = 75
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.489 | 0.604 | 0.067 | 0.253 | 0.253 | 0.830 |
+| hyperrag | 0.502 | 0.591 | 0.093 | 0.213 | 0.213 | 0.880 |
+| hybrid | 0.529 | 0.653 | 0.093 | 0.280 | 0.280 | 0.853 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | hyperrag vs rag | +0.013 | [-0.049, +0.080] | 0.784 | 0.784 |
+| recall@3 | hybrid vs rag | +0.040 | [-0.013, +0.093] | 0.185 | 0.370 |
+| recall@5 | hyperrag vs rag | -0.013 | [-0.084, +0.062] | 0.816 | 0.816 |
+| recall@5 | hybrid vs rag | +0.049 | [-0.013, +0.111] | 0.162 | 0.324 |
+| all_gold@3 | hyperrag vs rag | +0.027 | [-0.040, +0.107] | 0.724 | 1.000 |
+| all_gold@3 | hybrid vs rag | +0.027 | [-0.040, +0.107] | 0.722 | 1.000 |
+| all_gold@5 | hyperrag vs rag | -0.040 | [-0.147, +0.067] | 0.625 | 1.000 |
+| all_gold@5 | hybrid vs rag | +0.027 | [-0.067, +0.120] | 0.781 | 1.000 |
+| mrr | hyperrag vs rag | +0.050 | [-0.018, +0.119] | 0.172 | 0.343 |
+| mrr | hybrid vs rag | +0.023 | [-0.051, +0.099] | 0.575 | 0.575 |
+
+Run `hardv2ver75-fact-test-test-20261219-230732` - index `bge-m3-llm-norm-cooc`, split test, n = 75
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.489 | 0.604 | 0.067 | 0.253 | 0.253 | 0.830 |
+| hyperrag | 0.498 | 0.618 | 0.067 | 0.267 | 0.267 | 0.876 |
+| hybrid | 0.502 | 0.640 | 0.080 | 0.253 | 0.253 | 0.828 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | hyperrag vs rag | +0.009 | [-0.049, +0.067] | 0.883 | 1.000 |
+| recall@3 | hybrid vs rag | +0.013 | [-0.036, +0.062] | 0.729 | 1.000 |
+| recall@5 | hyperrag vs rag | +0.013 | [-0.062, +0.089] | 0.820 | 0.820 |
+| recall@5 | hybrid vs rag | +0.036 | [-0.022, +0.098] | 0.318 | 0.636 |
+| all_gold@3 | hyperrag vs rag | +0.000 | [-0.080, +0.080] | 1.000 | 1.000 |
+| all_gold@3 | hybrid vs rag | +0.013 | [-0.067, +0.093] | 1.000 | 1.000 |
+| all_gold@5 | hyperrag vs rag | +0.013 | [-0.107, +0.133] | 1.000 | 1.000 |
+| all_gold@5 | hybrid vs rag | +0.000 | [-0.093, +0.093] | 1.000 | 1.000 |
+| mrr | hyperrag vs rag | +0.046 | [-0.025, +0.117] | 0.210 | 0.421 |
+| mrr | hybrid vs rag | -0.002 | [-0.071, +0.064] | 0.979 | 0.979 |
+
