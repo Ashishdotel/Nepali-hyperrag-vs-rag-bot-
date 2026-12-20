@@ -57,13 +57,21 @@ def compare(base_dir, other_dirs):
                          f"{_fmt(bs['diff'])} [{_fmt(bs['ci_low'])}, {_fmt(bs['ci_high'])}] | "
                          f"{_fmt(pvals[key])} | {_fmt(adj[key])} |")
         lines.append("")
-    lines += ["**Graph seeding: questions in which the gazetteer found at least one query entity**", "",
-              "| Run | share | mean entities |", "|---|---|---|"]
-    for name, recs in [(os.path.basename(base_dir.rstrip("/\\")), base)] + others:
-        rs = next(iter(recs.values()))
+    lines += ["**Graph seeding: questions in which the gazetteer found at least one query entity "
+              "(the base run restricted to the same questions)**", "",
+              "| Run | n | share | base share | mean entities | base mean |", "|---|---|---|---|---|---|"]
+
+    def seeds(recs, qids):
+        rs = [r for r in next(iter(recs.values())) if r["question_id"] in qids]
         ents = [(r.get("diagnostics") or {}).get("query_entities") or [] for r in rs]
-        lines.append(f"| {name} | {sum(1 for e in ents if e) / max(len(ents), 1):.2f} | "
-                     f"{sum(len(e) for e in ents) / max(len(ents), 1):.2f} |")
+        n = max(len(ents), 1)
+        return len(ents), sum(1 for e in ents if e) / n, sum(len(e) for e in ents) / n
+
+    for oname, orecs in others:
+        qids = {r["question_id"] for r in next(iter(orecs.values()))}
+        n, share, ment = seeds(orecs, qids)
+        _, bshare, bment = seeds(base, qids)
+        lines.append(f"| {oname} | {n} | {share:.2f} | {bshare:.2f} | {ment:.2f} | {bment:.2f} |")
     return "\n".join(lines)
 
 
