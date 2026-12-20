@@ -536,8 +536,28 @@ async function loadSessionHistory() {
   }
 }
 
-async function loadPastSession(sessionId) {
-  if (STATE.isLoading || sessionId === STATE.sessionId) return;
+// After a reload: show the chat that was open, or start a new one if it was deleted.
+async function restoreCurrentSession() {
+  const id = STATE.sessionId;
+  if (!id) return;
+  try {
+    const response = await fetch(`${STATE.apiBase}/api/sessions/${id}`);
+    if (response.status === 404) {
+      localStorage.removeItem(SESSION_KEY);
+      STATE.sessionId = null;
+      STATE.messageCount = 0;
+      updateSessionUI();
+      return;
+    }
+    if (!response.ok) return;
+    await loadPastSession(id, true);
+  } catch (err) {
+    console.warn("[Session] Could not restore the current chat:", err);
+  }
+}
+
+async function loadPastSession(sessionId, force = false) {
+  if (STATE.isLoading || (!force && sessionId === STATE.sessionId)) return;
   try {
     const response = await fetch(`${STATE.apiBase}/api/sessions/${sessionId}`);
     if (!response.ok) throw new Error("Session not found");
@@ -546,6 +566,7 @@ async function loadPastSession(sessionId) {
     STATE.messageCount = data.message_count;
     DOM.messageCountDisplay.textContent = STATE.messageCount;
     DOM.chatMessages.innerHTML = "";
+    if (DOM.welcomeScreen) DOM.welcomeScreen.style.display = "none";
     data.messages.forEach(msg => appendMessage(msg.role === "user" ? "user" : "bot", msg.content));
     document.querySelectorAll(".history-item").forEach(el => {
       el.classList.toggle("active", el.dataset.sessionId === sessionId);
@@ -1008,7 +1029,7 @@ function init() {
     applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
   loadSession();
   bindChipEvents();
-  loadSessionHistory();
+  restoreCurrentSession().then(loadSessionHistory);
   loadRAGStatus();
   DOM.messageInput.focus();
 }
