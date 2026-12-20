@@ -11,7 +11,7 @@ const STATE = {
   isLoading: false,
   apiBase: "",
   lastResponseWasRAG: false,
-  chatLanguage: "ne",
+  chatLanguage: "auto",
   retrievalMode: "",
   lastSources: [],
   activeTab: "chat",
