@@ -345,7 +345,7 @@ Run `hardv2-fact-test-test-20261219-222533` - index `bge-m3-llm-norm-cooc`, spli
 
 # v2, human-checked sample: 32 verified test questions, retrieval only
 
-**Human-checked, small sample.** A person reviewed 40 test questions drawn at random from v2
+**Human-checked, small sample.** A person (Ashish Dotel) reviewed 40 test questions drawn at random from v2
 (mh-hard-009 and mh-hard-010 excluded from the draw because of known defects) on 2026-12-19. The review sheet was
 saved at 22:58:46 local time; the review took about 12 minutes for 40 rows (about 18 s per row), which is
 quick for three-passage chains, so treat it as a light check rather than a full audit.
@@ -431,7 +431,7 @@ Run `hardv2chk-fact-test-test-20261219-225959` - index `bge-m3-llm-norm-cooc`, s
 
 # v2, all human-checked test questions combined: 75 verified (batch 1 + batch 2), retrieval only
 
-- Batch 2: the remaining 52 test questions of v2 (all test rows except batch 1 and mh-hard-009), reviewed by hand
+- Batch 2: the remaining 52 test questions of v2 (all test rows except batch 1 and mh-hard-009), reviewed by Ashish Dotel
   on 2026-12-19. The blank sheet was created at 23:02:58 and the checked copy saved at 23:06:34 local time, so
   **about 4 minutes for 52 rows (about 4 s per row)**. That is too fast for a careful three-passage check; report
   batch 2 as a light check and keep the 32-question batch 1 result alongside.
