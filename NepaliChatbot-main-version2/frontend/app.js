@@ -12,6 +12,8 @@ const STATE = {
   apiBase: "",
   lastResponseWasRAG: false,
   chatLanguage: "ne",
+  retrievalMode: "",
+  lastSources: [],
   activeTab: "chat",
   activeSubtab: "text",
   translating: false,
@@ -19,6 +21,7 @@ const STATE = {
 
 const SESSION_KEY     = "nepali_chatbot_session_id";
 const CHAT_LANG_KEY   = "nepali_chatbot_language";
+const RETRIEVAL_KEY   = "nepali_chatbot_retrieval_mode";
 
 // ===================== DOM REFERENCES =====================
 const DOM = {
@@ -102,6 +105,16 @@ function updateSessionUI() {
 
 // ===================== LANGUAGE SELECTION (CHAT) =====================
 
+const retrievalSelect = document.getElementById("retrievalModeSelect");
+if (retrievalSelect) {
+  try { STATE.retrievalMode = localStorage.getItem(RETRIEVAL_KEY) || ""; } catch (_) {}
+  retrievalSelect.value = STATE.retrievalMode;
+  retrievalSelect.addEventListener("change", () => {
+    STATE.retrievalMode = retrievalSelect.value;
+    try { localStorage.setItem(RETRIEVAL_KEY, STATE.retrievalMode); } catch (_) {}
+  });
+}
+
 if (DOM.chatLanguageSelect) {
   DOM.chatLanguageSelect.addEventListener("change", () => {
     STATE.chatLanguage = DOM.chatLanguageSelect.value;
@@ -117,6 +130,7 @@ async function sendMessageToAPI(message) {
     session_id: STATE.sessionId,
     language:   STATE.chatLanguage,
   };
+  if (STATE.retrievalMode) payload.retrieval_mode = STATE.retrievalMode;
   const response = await fetch(`${STATE.apiBase}/api/chat`, {
     method:  "POST",
     headers: { "Content-Type": "application/json" },
@@ -167,6 +181,8 @@ async function handleSend() {
 
     hideTypingIndicator();
     STATE.lastResponseWasRAG = data.rag_used || false;
+    STATE.lastSources = Array.isArray(data.sources) ? data.sources : [];
+    STATE.lastMode = data.retrieval_mode || "";
     appendMessage("bot", data.reply);
 
   } catch (err) {
@@ -195,6 +211,7 @@ function mdInline(escaped) {
        .replace(/__([^_]+?)__/g, "<strong>$1</strong>")
        .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\*)/g, "$1<em>$2</em>")
        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = s.replace(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\](?!\()/g, '<sup class="cite">[$1]</sup>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
 }
 
@@ -262,6 +279,53 @@ function renderMarkdown(text) {
   return out.join("");
 }
 
+// ===================== SOURCES PANEL =====================
+// Built with textContent only: passage text comes from documents.
+
+const RETRIEVER_LABEL = { vector: "RAG", hypergraph: "HyperRAG", hybrid: "Hybrid" };
+const MODE_LABEL = { rag: "RAG", hyperrag: "HyperRAG", hybrid: "Hybrid", chunk: "RAG", hypergraph: "HyperRAG" };
+
+function renderSources(sources, mode) {
+  const box = document.createElement("details");
+  box.className = "sources";
+  const summary = document.createElement("summary");
+  const multi = sources.filter(s => s.expanded).length;
+  summary.textContent = `Sources (${sources.length})` +
+    (mode ? ` · ${MODE_LABEL[mode] || mode}` : "") + (multi ? ` · ${multi} multi-hop` : "");
+  box.appendChild(summary);
+  const list = document.createElement("ol");
+  sources.forEach(s => {
+    const li = document.createElement("li");
+    li.value = s.n;
+    const head = document.createElement("div");
+    head.className = "source-head";
+    const title = document.createElement("span");
+    title.className = "source-title";
+    title.textContent = s.title + (s.page ? ` · p. ${s.page}` : "");
+    head.appendChild(title);
+    const by = (s.found_by && s.found_by.length ? s.found_by : [s.retriever])
+      .map(r => RETRIEVER_LABEL[r] || r).join(" + ");
+    const tag = document.createElement("span");
+    tag.className = "source-tag";
+    tag.textContent = by;
+    head.appendChild(tag);
+    if (s.expanded) {
+      const hop = document.createElement("span");
+      hop.className = "source-tag multihop";
+      hop.textContent = "multi-hop" + (s.via && s.via.length ? ` via ${s.via.join(", ")}` : "");
+      head.appendChild(hop);
+    }
+    const snip = document.createElement("div");
+    snip.className = "source-snippet";
+    snip.textContent = s.snippet;
+    li.appendChild(head);
+    li.appendChild(snip);
+    list.appendChild(li);
+  });
+  box.appendChild(list);
+  return box;
+}
+
 // ===================== THEME =====================
 
 function applyTheme(theme) {
@@ -313,6 +377,10 @@ function appendMessage(sender, text) {
       bubbleEl.appendChild(badge);
     }
     STATE.lastResponseWasRAG = false;
+  }
+  if (!isUser && STATE.lastSources && STATE.lastSources.length) {
+    content.insertBefore(renderSources(STATE.lastSources, STATE.lastMode), timeEl);
+    STATE.lastSources = [];
   }
   scrollToBottom();
 }

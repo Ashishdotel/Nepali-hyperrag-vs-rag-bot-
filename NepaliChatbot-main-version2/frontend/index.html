@@ -139,6 +139,15 @@
                 <option value="ar">🇸🇦 العربية</option>
               </select>
             </div>
+            <div class="lang-selector-group">
+              <label class="lang-label" for="retrievalModeSelect">Retriever:</label>
+              <select id="retrievalModeSelect" class="language-select" title="Which retriever finds the document context (only used when documents are indexed and RAG is ON)">
+                <option value="">Server default</option>
+                <option value="rag">RAG</option>
+                <option value="hyperrag">HyperRAG</option>
+                <option value="hybrid">Hybrid</option>
+              </select>
+            </div>
             <div class="model-badge" id="modelBadge">gemma3:12b</div>
           </div>
         </header>

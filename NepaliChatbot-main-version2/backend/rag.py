@@ -32,6 +32,40 @@ def is_rag_enabled() -> bool:
     return rag_service.has_indexed_documents()
 
 
+def source_list(chunks) -> list:
+    """Citation list for the chat UI: one entry per passage, numbered as in the prompt."""
+    out = []
+    for n, c in enumerate(chunks, start=1):
+        text = " ".join(str(c.get("text", "")).split())
+        page = c.get("page")
+        out.append({
+            "n": n,
+            "title": c.get("title") or c.get("source") or "unknown",
+            "source": c.get("source"),
+            "page": page + 1 if isinstance(page, int) else None,
+            "snippet": text[:240] + ("…" if len(text) > 240 else ""),
+            "retriever": c.get("retriever", "vector"),
+            "found_by": list(c.get("found_by") or [c.get("retriever", "vector")]),
+            "expanded": bool(c.get("expanded")),
+            "via": [str(v) for v in (c.get("via") or [])][:3],
+        })
+    return out
+
+
+def retrieve_passages(query: str, mode: str | None = None) -> tuple:
+    """Returns (context string for the prompt, source list for the UI)."""
+    if not is_rag_enabled():
+        return "", []
+    try:
+        chunks = hybrid_retrieval.retrieve_mode(query, mode)
+        context = rag_service.format_context_for_prompt(chunks, show_scores=False)
+        logger.info(f"RAG context ({mode or settings.retrieval_mode}): {len(chunks)} chunks")
+        return context, source_list(chunks)
+    except Exception as e:
+        logger.error(f"RAG retrieval failed: {str(e)} — continuing without context")
+        return "", []
+
+
 def retrieve_context(query: str) -> str:
     """
     Retrieves relevant document context for a query and formats it

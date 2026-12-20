@@ -1790,3 +1790,24 @@ body {
 .upload-drop-zone { padding: 8px 10px; }
 .upload-drop-zone .upload-icon { display: none; }
 .upload-drop-zone p, .upload-drop-zone small { font-size: 0.75rem; }
+
+/* ---------- Citations and sources ---------- */
+.md sup.cite { font-size: 0.7em; color: var(--primary); font-weight: 600; margin-left: 1px; }
+.sources { margin-top: 10px; font-size: 0.84rem; }
+.sources summary {
+  cursor: pointer; color: var(--text-secondary); list-style: none; display: inline-flex;
+  align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px;
+}
+.sources summary::-webkit-details-marker { display: none; }
+.sources summary::before { content: "▸"; font-size: 0.75em; transition: transform var(--transition); }
+.sources[open] summary::before { transform: rotate(90deg); }
+.sources summary:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.sources ol { margin: 10px 0 0 1.4em; display: flex; flex-direction: column; gap: 10px; }
+.source-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.source-title { font-weight: 600; color: var(--text-primary); }
+.source-tag {
+  font-size: 0.68rem; padding: 0 7px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--text-muted);
+}
+.source-tag.multihop { border-color: rgba(var(--accent-rgb),0.35); color: var(--primary); background: rgba(var(--accent-rgb),0.06); }
+.source-snippet { color: var(--text-secondary); line-height: 1.55; margin-top: 2px; }

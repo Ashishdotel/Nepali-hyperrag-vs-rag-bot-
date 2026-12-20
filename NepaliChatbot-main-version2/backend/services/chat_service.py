@@ -39,13 +39,14 @@ def process_chat(
     db: DBSession,
     user_message: str,
     session_id: str | None,
-    language: str = "ne"
-) -> Tuple[str, str, bool]:
+    language: str = "ne",
+    retrieval_mode: str | None = None,
+) -> Tuple[str, str, bool, list]:
     """
-    Processes a user message and returns (reply, session_id, rag_used).
+    Processes a user message and returns (reply, session_id, rag_used, sources).
 
-    Returns:
-        Tuple of (bot_reply: str, session_id: str, rag_used: bool)
+    retrieval_mode: "rag", "hyperrag", "hybrid", or None for the server default.
+    sources: the passages given to the LLM, numbered as cited in the reply ([n]).
     """
 
     # Step 1: Generate session ID for new conversations
@@ -67,9 +68,10 @@ def process_chat(
     # Step 4: RAG retrieval
     context  = ""
     rag_used = False
+    sources: list = []
 
     if rag.is_rag_enabled():
-        context = rag.retrieve_context(user_message)
+        context, sources = rag.retrieve_passages(user_message, retrieval_mode)
         if context:
             rag_used = True
             logger.info(f"RAG context injected ({len(context)} chars)")
@@ -79,8 +81,8 @@ def process_chat(
     if context:
         augmented_message = (
             f"{context}\n\n"
-            f"माथिको सन्दर्भमा आधारित भएर उत्तर दिनुहोस्:\n"
-            f"(Answer based on the above context:)\n"
+            f"माथिको सन्दर्भमा आधारित भएर उत्तर दिनुहोस्। प्रयोग गरिएको सन्दर्भलाई [1], [2] जस्तै गरी उल्लेख गर्नुहोस्।\n"
+            f"(Answer based on the above context and cite the passages you use as [1], [2], ...)\n"
             f"{user_message}"
         )
 
@@ -114,4 +116,4 @@ def process_chat(
     )
 
     logger.info(f"Session {session_id[:8]}... | Response saved to DB")
-    return bot_reply, session_id, rag_used
+    return bot_reply, session_id, rag_used, sources
