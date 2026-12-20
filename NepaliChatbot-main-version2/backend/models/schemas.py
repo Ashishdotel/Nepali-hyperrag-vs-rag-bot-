@@ -24,6 +24,7 @@ class ChatRequest(BaseModel):
 class SourcePassage(BaseModel):
     n: int = Field(..., description="Citation number used in the reply, [n]")
     title: str
+    doc_id: Optional[str] = None
     source: Optional[str] = None
     page: Optional[int] = None
     snippet: str

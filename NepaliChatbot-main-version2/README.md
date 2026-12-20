@@ -775,7 +775,9 @@ All configuration is stored in the `.env` file:
 | `OLLAMA_BASE_URL` | No | `http://127.0.0.1:11434` | Ollama server |
 | `OLLAMA_MODEL` | No | `gemma3:12b` | Generation model |
 | `OLLAMA_MAX_TOKENS` | No | `1024` | Maximum tokens per response |
-| `RAG_EMBEDDING_MODEL` | No | `nomic-embed-text` | Embedding model |
+| `CHATBOT_STORE` | No | `eval` | `eval`: chatbot searches a copy of the experiment index (`data/eval_store/bge-m3` → `data/chatbot_store/bge-m3`, bge-m3, RAG on); `legacy`: the old `data/vector_store` PDF index |
+| `CHATBOT_EVAL_INDEX` | No | `bge-m3` | Which experiment index the `eval` store copies |
+| `RAG_EMBEDDING_MODEL` | No | `nomic-embed-text` | Embedding model (`legacy` store; `eval` takes it from the index) |
 | `RETRIEVAL_MODE` | No | `chunk` | `chunk`, `hypergraph` or `hybrid` for the chatbot |
 | `RAG_CHUNK_STRATEGY` | No | `sentence` | `sentence` (danda-aware) or `token` |
 | `HYPERGRAPH_EXTRACTOR` | No | `gazetteer` | `basic`, `gazetteer` or `llm` |
@@ -788,7 +790,7 @@ All research settings are listed in `backend/config.py` and explained in docs/RE
 | `HOST` | No | `0.0.0.0` | Server bind address |
 | `PORT` | No | `8000` | Server port |
 | `DATABASE_URL` | No | `sqlite:///./data/chatbot.db` | Database location |
-| `RAG_ENABLED` | No | `False` | Enable/disable RAG by default |
+| `RAG_ENABLED` | No | `False` (`True` with `CHATBOT_STORE=eval`) | Enable/disable RAG by default |
 | `SECRET_KEY` | No | (insecure default) | JWT signing secret |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | No | `1440` | JWT expiry (24 hours) |
 

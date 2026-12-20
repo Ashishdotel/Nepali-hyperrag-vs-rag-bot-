@@ -108,6 +108,16 @@ class Settings(BaseSettings):
     # --- Experiment storage (kept apart from chatbot data) ---
     eval_store_dir: str = Field(default="./data/eval_store")
 
+    # --- Which document store the chatbot searches ---
+    # "eval":   a copy of the experiment index (eval_store/<chatbot_eval_index>),
+    #           made once under chatbot_store_dir; uploads are added to the copy,
+    #           never to eval_store. Embedding model and RAG=on follow from it.
+    # "legacy": the original store (vector_store_dir, hypergraph_path,
+    #           rag_embedding_model as set above / in .env).
+    chatbot_store: str = Field(default="eval")
+    chatbot_eval_index: str = Field(default="bge-m3")
+    chatbot_store_dir: str = Field(default="./data/chatbot_store")
+
     # --- Authentication ---
     secret_key: str = Field(default="change-me-in-production")
     algorithm: str = Field(default="HS256")
@@ -122,9 +132,34 @@ class Settings(BaseSettings):
         extra = "ignore"
 
 
+def apply_chatbot_store(s: Settings) -> Settings:
+    """In "eval" mode point the chatbot at its copy of the experiment index.
+    Values set explicitly (in .env or the environment) are left alone."""
+    if s.chatbot_store != "eval":
+        return s
+    import json
+    import os
+    explicit = s.model_fields_set
+    base = os.path.join(s.chatbot_store_dir, s.chatbot_eval_index)
+    if "vector_store_dir" not in explicit:
+        s.vector_store_dir = base
+    if "hypergraph_path" not in explicit:
+        s.hypergraph_path = os.path.join(base, "hypergraph.json")
+    if "rag_embedding_model" not in explicit:
+        stats = os.path.join(s.eval_store_dir, s.chatbot_eval_index, "index_stats.json")
+        try:
+            with open(stats, encoding="utf-8") as f:
+                s.rag_embedding_model = json.load(f)["config"]["embedding_model"]
+        except (OSError, KeyError, ValueError):
+            s.rag_embedding_model = "bge-m3"
+    if "rag_enabled" not in explicit:
+        s.rag_enabled = True
+    return s
+
+
 @lru_cache()
 def get_settings() -> Settings:
-    return Settings()
+    return apply_chatbot_store(Settings())
 
 
 settings = get_settings()

@@ -137,6 +137,18 @@ Each failure gets the first category that applies, in this order: execution erro
 4. Freeze the settings, then run the test split once with answers.
 5. Run `analyze_results` (and optionally `judge`), and label 20 failures per system by hand.
 
+## 7a. The chatbot uses the experiment corpus
+
+With `CHATBOT_STORE=eval` (default) the chatbot searches the same corpus, bge-m3 embeddings and
+hypergraph as the experiments. On first start it copies `data/eval_store/<CHATBOT_EVAL_INDEX>` to
+`data/chatbot_store/<index>`; PDF uploads and deletions change only that copy, so `eval_store` and
+the thesis results are never touched. The chat menu (RAG / HyperRAG / Hybrid) uses the dev-tuned
+settings (`CHAT_MODES` in `backend/services/hybrid_retrieval.py`), and each answer lists its
+passages under "Sources".
+
+- Back to the old PDF index: put `CHATBOT_STORE=legacy` in `.env` and restart.
+- Start the copy again from the experiment index: stop the server, delete `data/chatbot_store`, restart.
+
 ## 8. Tests
 
 ```bash

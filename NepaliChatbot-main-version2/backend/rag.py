@@ -41,6 +41,7 @@ def source_list(chunks) -> list:
         out.append({
             "n": n,
             "title": c.get("title") or c.get("source") or "unknown",
+            "doc_id": c.get("doc_id"),
             "source": c.get("source"),
             "page": page + 1 if isinstance(page, int) else None,
             "snippet": text[:240] + ("…" if len(text) > 240 else ""),
