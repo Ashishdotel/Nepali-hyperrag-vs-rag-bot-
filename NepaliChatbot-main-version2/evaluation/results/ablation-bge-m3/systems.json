@@ -1,0 +1,50 @@
+{
+  "index": "bge-m3",
+  "index_version": "4c19be7031ee",
+  "budget": 5,
+  "note": "Ablation of the dev-tuned HyperRAG (entity graph): remove expansion, remove the entity bonus, or both. Same 5-passage budget. Not tuned; an additional analysis on test sets already examined.",
+  "systems": [
+    {
+      "retriever": "vector",
+      "k": 5,
+      "rerank": "lexical",
+      "name": "rag"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyperrag"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 5,
+      "hops": 0,
+      "expand_limit": 0,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyp-no-expansion"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.0,
+      "name": "hyp-no-entity-bonus"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 5,
+      "hops": 0,
+      "expand_limit": 0,
+      "passages": 5,
+      "entity_weight": 0.0,
+      "name": "hyp-no-exp-no-entity"
+    }
+  ]
+}

@@ -678,3 +678,133 @@ spelling variants), but 14 of the 48 are refusals ("मलाई थाहा �
 human agreement check. The automatic answer_correct is a lower bound (strict containment); the true accuracy lies
 between 0.25 and 0.45 for every system, and the ranking of systems is the same under both measures (no system
 differs from RAG). Before quoting judge numbers, label about 30 answers by hand and report agreement.
+
+---
+
+# Ablation of HyperRAG (entity graph), additional analysis
+
+- What: the dev-tuned HyperRAG (seed 2 / expand 3, entity_weight 0.3, budget 5) with parts removed:
+  `hyp-no-expansion` (5 seed edges, no graph expansion), `hyp-no-entity-bonus` (entity_weight 0, seeds by vector
+  similarity only), and both removed. RAG included for reference. Retrieval only, bge-m3, entity-graph index.
+- Nothing tuned. Two-hop dev (54) is the clean set; two-hop test (47) and the 75 human-checked hard test questions
+  were already examined, so this is an additional analysis, not a new main result.
+- Comparisons are against the full HyperRAG (`subset_report --baseline hyperrag`), Holm over the four comparisons.
+- Systems file `ablation-bge-m3/systems.json`; folders `abl-2hop-dev-dev-20261221-042529`,
+  `abl-2hop-test-20261221-042509`, `abl-hard75-test-20261221-042445`.
+
+R@5 / all-gold@5 / MRR
+
+| System | Two-hop dev (54) | Two-hop test (47) | Hard 3-doc test (75) |
+|---|---|---|---|
+| RAG (rerank) | 0.880 / 0.759 / 0.991 | 0.840 / 0.681 / 0.957 | 0.604 / 0.253 / 0.830 |
+| HyperRAG (full) | 0.870 / 0.741 / 0.991 | 0.830 / 0.681 / 0.968 | 0.591 / 0.213 / 0.880 |
+| − graph expansion | 0.852 / 0.704 / 0.991 | 0.819 / 0.660 / 0.968 | 0.569 / 0.160 / 0.885 |
+| − entity bonus | 0.852 / 0.741 / 0.944 | 0.830 / 0.660 / 0.951 | 0.556 / 0.160 / 0.827 |
+| − both | 0.824 / 0.648 / 0.954 | 0.819 / 0.638 / 0.952 | 0.560 / 0.173 / 0.829 |
+
+**No ablation differs significantly from the full HyperRAG on any set** (smallest p_Holm 0.30). The direction is
+consistent: graph expansion mainly adds complete chains (all-gold@5 −0.02 to −0.05 without it) and the entity
+bonus mainly improves the rank of the first relevant passage (MRR −0.02 to −0.05 without it); removing both is
+worst on two-hop dev (all-gold@5 −0.09). Each component helps a little, but together they only bring HyperRAG to
+the level of the reranked vector baseline, not beyond it.
+
+## Full tables
+Run `abl-2hop-dev-dev-20261221-042529` - index `bge-m3`, split dev, n = 54
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.824 | 0.880 | 0.648 | 0.759 | 0.759 | 0.991 |
+| hyperrag | 0.824 | 0.870 | 0.648 | 0.741 | 0.741 | 0.991 |
+| hyp-no-expansion | 0.806 | 0.852 | 0.611 | 0.704 | 0.704 | 0.991 |
+| hyp-no-entity-bonus | 0.796 | 0.852 | 0.630 | 0.741 | 0.741 | 0.944 |
+| hyp-no-exp-no-entity | 0.769 | 0.824 | 0.556 | 0.648 | 0.648 | 0.954 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | rag vs hyperrag | +0.000 | [-0.083, +0.083] | 1.000 | 1.000 |
+| recall@3 | hyp-no-expansion vs hyperrag | -0.019 | [-0.074, +0.028] | 0.721 | 1.000 |
+| recall@3 | hyp-no-entity-bonus vs hyperrag | -0.028 | [-0.083, +0.028] | 0.502 | 1.000 |
+| recall@3 | hyp-no-exp-no-entity vs hyperrag | -0.056 | [-0.120, +0.009] | 0.179 | 0.718 |
+| recall@5 | rag vs hyperrag | +0.009 | [-0.065, +0.083] | 1.000 | 1.000 |
+| recall@5 | hyp-no-expansion vs hyperrag | -0.019 | [-0.083, +0.046] | 0.774 | 1.000 |
+| recall@5 | hyp-no-entity-bonus vs hyperrag | -0.019 | [-0.056, +0.019] | 0.631 | 1.000 |
+| recall@5 | hyp-no-exp-no-entity vs hyperrag | -0.046 | [-0.111, +0.009] | 0.219 | 0.875 |
+| all_gold@3 | rag vs hyperrag | +0.000 | [-0.167, +0.167] | 1.000 | 1.000 |
+| all_gold@3 | hyp-no-expansion vs hyperrag | -0.037 | [-0.148, +0.056] | 0.721 | 1.000 |
+| all_gold@3 | hyp-no-entity-bonus vs hyperrag | -0.019 | [-0.111, +0.074] | 1.000 | 1.000 |
+| all_gold@3 | hyp-no-exp-no-entity vs hyperrag | -0.093 | [-0.222, +0.037] | 0.268 | 1.000 |
+| all_gold@5 | rag vs hyperrag | +0.019 | [-0.130, +0.167] | 1.000 | 1.000 |
+| all_gold@5 | hyp-no-expansion vs hyperrag | -0.037 | [-0.167, +0.093] | 0.774 | 1.000 |
+| all_gold@5 | hyp-no-entity-bonus vs hyperrag | +0.000 | [-0.056, +0.056] | 1.000 | 1.000 |
+| all_gold@5 | hyp-no-exp-no-entity vs hyperrag | -0.093 | [-0.222, +0.019] | 0.219 | 0.875 |
+| mrr | rag vs hyperrag | +0.000 | [-0.028, +0.028] | 1.000 | 1.000 |
+| mrr | hyp-no-expansion vs hyperrag | +0.000 | [+0.000, +0.000] | 1.000 | 1.000 |
+| mrr | hyp-no-entity-bonus vs hyperrag | -0.046 | [-0.102, +0.000] | 0.243 | 0.971 |
+| mrr | hyp-no-exp-no-entity vs hyperrag | -0.036 | [-0.081, +0.000] | 0.243 | 0.971 |
+
+Run `abl-2hop-test-20261221-042509` - index `bge-m3`, split test, n = 47
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.809 | 0.840 | 0.617 | 0.681 | 0.681 | 0.957 |
+| hyperrag | 0.755 | 0.830 | 0.532 | 0.681 | 0.681 | 0.968 |
+| hyp-no-expansion | 0.755 | 0.819 | 0.532 | 0.660 | 0.660 | 0.968 |
+| hyp-no-entity-bonus | 0.723 | 0.830 | 0.468 | 0.660 | 0.660 | 0.951 |
+| hyp-no-exp-no-entity | 0.734 | 0.819 | 0.489 | 0.638 | 0.638 | 0.952 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | rag vs hyperrag | +0.053 | [-0.021, +0.128] | 0.257 | 1.000 |
+| recall@3 | hyp-no-expansion vs hyperrag | +0.000 | [-0.043, +0.043] | 1.000 | 1.000 |
+| recall@3 | hyp-no-entity-bonus vs hyperrag | -0.032 | [-0.096, +0.043] | 0.554 | 1.000 |
+| recall@3 | hyp-no-exp-no-entity vs hyperrag | -0.021 | [-0.096, +0.053] | 0.769 | 1.000 |
+| recall@5 | rag vs hyperrag | +0.011 | [-0.074, +0.085] | 1.000 | 1.000 |
+| recall@5 | hyp-no-expansion vs hyperrag | -0.011 | [-0.074, +0.053] | 1.000 | 1.000 |
+| recall@5 | hyp-no-entity-bonus vs hyperrag | +0.000 | [-0.064, +0.064] | 1.000 | 1.000 |
+| recall@5 | hyp-no-exp-no-entity vs hyperrag | -0.011 | [-0.085, +0.064] | 1.000 | 1.000 |
+| all_gold@3 | rag vs hyperrag | +0.085 | [-0.064, +0.234] | 0.386 | 1.000 |
+| all_gold@3 | hyp-no-expansion vs hyperrag | +0.000 | [-0.085, +0.085] | 1.000 | 1.000 |
+| all_gold@3 | hyp-no-entity-bonus vs hyperrag | -0.064 | [-0.170, +0.043] | 0.449 | 1.000 |
+| all_gold@3 | hyp-no-exp-no-entity vs hyperrag | -0.043 | [-0.170, +0.085] | 0.757 | 1.000 |
+| all_gold@5 | rag vs hyperrag | +0.000 | [-0.149, +0.149] | 1.000 | 1.000 |
+| all_gold@5 | hyp-no-expansion vs hyperrag | -0.021 | [-0.149, +0.106] | 1.000 | 1.000 |
+| all_gold@5 | hyp-no-entity-bonus vs hyperrag | -0.021 | [-0.128, +0.085] | 1.000 | 1.000 |
+| all_gold@5 | hyp-no-exp-no-entity vs hyperrag | -0.043 | [-0.191, +0.106] | 0.775 | 1.000 |
+| mrr | rag vs hyperrag | -0.011 | [-0.074, +0.053] | 1.000 | 1.000 |
+| mrr | hyp-no-expansion vs hyperrag | +0.000 | [+0.000, +0.000] | 1.000 | 1.000 |
+| mrr | hyp-no-entity-bonus vs hyperrag | -0.017 | [-0.072, +0.032] | 0.747 | 1.000 |
+| mrr | hyp-no-exp-no-entity vs hyperrag | -0.016 | [-0.069, +0.032] | 0.747 | 1.000 |
+
+Run `abl-hard75-test-20261221-042445` - index `bge-m3`, split test, n = 75
+
+| System | recall@3 | recall@5 | all_gold@3 | all_gold@5 | doc_hit | mrr |
+|---|---|---|---|---|---|---|
+| rag | 0.489 | 0.604 | 0.067 | 0.253 | 0.253 | 0.830 |
+| hyperrag | 0.502 | 0.591 | 0.093 | 0.213 | 0.213 | 0.880 |
+| hyp-no-expansion | 0.511 | 0.569 | 0.093 | 0.160 | 0.160 | 0.885 |
+| hyp-no-entity-bonus | 0.476 | 0.556 | 0.107 | 0.160 | 0.160 | 0.827 |
+| hyp-no-exp-no-entity | 0.458 | 0.560 | 0.053 | 0.173 | 0.173 | 0.829 |
+
+| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |
+|---|---|---|---|---|---|
+| recall@3 | rag vs hyperrag | -0.013 | [-0.080, +0.049] | 0.784 | 1.000 |
+| recall@3 | hyp-no-expansion vs hyperrag | +0.009 | [-0.031, +0.049] | 0.832 | 1.000 |
+| recall@3 | hyp-no-entity-bonus vs hyperrag | -0.027 | [-0.084, +0.036] | 0.478 | 1.000 |
+| recall@3 | hyp-no-exp-no-entity vs hyperrag | -0.044 | [-0.098, +0.009] | 0.135 | 0.542 |
+| recall@5 | rag vs hyperrag | +0.013 | [-0.062, +0.084] | 0.816 | 1.000 |
+| recall@5 | hyp-no-expansion vs hyperrag | -0.022 | [-0.071, +0.031] | 0.483 | 1.000 |
+| recall@5 | hyp-no-entity-bonus vs hyperrag | -0.036 | [-0.098, +0.027] | 0.348 | 1.000 |
+| recall@5 | hyp-no-exp-no-entity vs hyperrag | -0.031 | [-0.093, +0.031] | 0.404 | 1.000 |
+| all_gold@3 | rag vs hyperrag | -0.027 | [-0.107, +0.040] | 0.724 | 1.000 |
+| all_gold@3 | hyp-no-expansion vs hyperrag | +0.000 | [-0.080, +0.080] | 1.000 | 1.000 |
+| all_gold@3 | hyp-no-entity-bonus vs hyperrag | +0.013 | [-0.053, +0.080] | 1.000 | 1.000 |
+| all_gold@3 | hyp-no-exp-no-entity vs hyperrag | -0.040 | [-0.107, +0.027] | 0.457 | 1.000 |
+| all_gold@5 | rag vs hyperrag | +0.040 | [-0.067, +0.147] | 0.625 | 1.000 |
+| all_gold@5 | hyp-no-expansion vs hyperrag | -0.053 | [-0.147, +0.040] | 0.385 | 1.000 |
+| all_gold@5 | hyp-no-entity-bonus vs hyperrag | -0.053 | [-0.147, +0.040] | 0.427 | 1.000 |
+| all_gold@5 | hyp-no-exp-no-entity vs hyperrag | -0.040 | [-0.133, +0.053] | 0.579 | 1.000 |
+| mrr | rag vs hyperrag | -0.050 | [-0.119, +0.018] | 0.172 | 0.343 |
+| mrr | hyp-no-expansion vs hyperrag | +0.005 | [-0.001, +0.016] | 0.492 | 0.492 |
+| mrr | hyp-no-entity-bonus vs hyperrag | -0.053 | [-0.114, +0.003] | 0.085 | 0.304 |
+| mrr | hyp-no-exp-no-entity vs hyperrag | -0.051 | [-0.110, +0.002] | 0.076 | 0.304 |
+
