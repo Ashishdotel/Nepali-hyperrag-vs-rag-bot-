@@ -10,7 +10,7 @@ Endpoints:
 
     POST /api/translate/text
         Accepts a JSON body with {text, source_language, target_language}.
-        Calls llm.translate_text() which sends a translation prompt to Claude.
+        Calls llm.translate_text() which sends a translation prompt to the LLM.
         Set source_language="auto" for automatic language detection.
 
     POST /api/translate/document
@@ -18,13 +18,13 @@ Endpoints:
 
         PDF files:
             Text is extracted using pypdf (works for text-based PDFs).
-            Extracted text is sent to Claude for translation.
+            Extracted text is sent to the LLM for translation.
             Documents over 4000 characters are truncated to stay within
-            Claude's context window.
+            the model's context window.
 
         Image files (JPG, PNG, WEBP, GIF):
-            Image is base64-encoded and sent to Claude Vision (multimodal).
-            Claude performs OCR (reads the text) and translates it
+            Image is base64-encoded and sent to the vision-capable LLM (multimodal).
+            The model performs OCR (reads the text) and translates it
             in a single API call. This works for photos of documents,
             handwritten text, screenshots, etc.
 

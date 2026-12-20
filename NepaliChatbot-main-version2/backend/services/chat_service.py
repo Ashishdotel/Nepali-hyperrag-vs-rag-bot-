@@ -3,7 +3,7 @@ chat_service.py — Chat Business Logic
 =======================================
 This module contains the core logic that processes every chat message.
 It coordinates between the database (memory), RAG (document retrieval),
-and the LLM (Claude AI).
+and the LLM (served by Ollama).
 
 The process_chat() function follows these steps:
 
@@ -13,14 +13,14 @@ The process_chat() function follows these steps:
     Step 4: If RAG is enabled, search the FAISS vector index for relevant
             document chunks that match the user's question.
     Step 5: If relevant chunks were found, prepend them to the user message
-            as context so Claude can use them to answer.
+            as context so the LLM can use them to answer.
     Step 6: Save the user's message to the database.
-    Step 7: Call Claude API via llm.get_chat_response() with the history
+    Step 7: Call the LLM via llm.get_chat_response() with the history
             and (possibly augmented) message.
-    Step 8: Save Claude's reply to the database.
+    Step 8: Save the LLM's reply to the database.
     Step 9: Return (reply, session_id, rag_used) to the route handler.
 
-The language parameter controls which language Claude responds in.
+The language parameter controls which language the LLM responds in.
 """
 
 import uuid

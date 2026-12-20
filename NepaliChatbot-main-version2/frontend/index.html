@@ -20,7 +20,7 @@
     <aside class="sidebar">
       <div class="sidebar-header">
         <div class="logo">
-          <span class="logo-icon">🇳🇵</span>
+          <span class="logo-icon" aria-hidden="true">ने</span>
           <div class="logo-text">
             <h1>नेपाली च्याटबट</h1>
             <p>Nepali AI Chatbot</p>
@@ -94,9 +94,8 @@
 
       <div class="sidebar-footer">
         <div class="about-box">
-          <p>🎓 University Thesis Project</p>
-          <p>Powered by Anthropic Claude</p>
-          <p>FastAPI + SQLite Backend</p>
+          <p>University Thesis Project</p>
+          <p>Ollama (gemma3:12b) · FastAPI + SQLite</p>
         </div>
       </div>
     </aside>
@@ -112,6 +111,7 @@
         <button class="main-tab" id="tabTranslate" onclick="switchMainTab('translate')">
           🌐 Translate
         </button>
+        <button class="btn-theme" id="btnTheme" type="button" title="Switch light / dark theme">Dark</button>
       </nav>
 
       <!-- ==================== CHAT PANEL ==================== -->
@@ -139,7 +139,7 @@
                 <option value="ar">🇸🇦 العربية</option>
               </select>
             </div>
-            <div class="model-badge" id="modelBadge">Claude</div>
+            <div class="model-badge" id="modelBadge">gemma3:12b</div>
           </div>
         </header>
 

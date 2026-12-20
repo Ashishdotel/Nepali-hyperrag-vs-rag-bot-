@@ -159,7 +159,7 @@ async function handleSend() {
     if (data.session_id) saveSession(data.session_id);
 
     if (data.model_used) {
-      DOM.modelBadge.textContent = data.model_used.toUpperCase().replace("GPT-", "GPT ");
+      DOM.modelBadge.textContent = data.model_used;
     }
 
     STATE.messageCount++;
@@ -178,6 +178,99 @@ async function handleSend() {
   }
 }
 
+// ===================== MARKDOWN (assistant replies) =====================
+// Small converter for model output. Every line is HTML-escaped before any
+// markup is added, so model text can never inject tags or attributes.
+
+function mdEscape(str) {
+  return String(str)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function mdInline(escaped) {
+  const codes = [];
+  let s = escaped.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  s = s.replace(/\*\*([^*]+?)\*\*/g, "<strong>$1</strong>")
+       .replace(/__([^_]+?)__/g, "<strong>$1</strong>")
+       .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\*)/g, "$1<em>$2</em>")
+       .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
+}
+
+function renderMarkdown(text) {
+  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let para = [];
+  const lists = [];  // stack of {type, indent}
+
+  const flushPara = () => {
+    if (para.length) { out.push(`<p>${para.map(mdInline).join("<br>")}</p>`); para = []; }
+  };
+  const closeLists = (toIndent = -1) => {
+    while (lists.length && lists[lists.length - 1].indent > toIndent) {
+      out.push(`</li></${lists.pop().type}>`);
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const fence = raw.match(/^\s*```/);
+    if (fence) {
+      flushPara(); closeLists();
+      const code = [];
+      i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) { code.push(mdEscape(lines[i])); i++; }
+      out.push(`<pre><code>${code.join("\n")}</code></pre>`);
+      continue;
+    }
+    const line = mdEscape(raw);
+    if (!line.trim()) { flushPara(); closeLists(); continue; }
+
+    const h = line.match(/^\s*(#{1,4})\s+(.*)$/);
+    if (h) { flushPara(); closeLists(); const n = h[1].length; out.push(`<h${n}>${mdInline(h[2])}</h${n}>`); continue; }
+    if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) { flushPara(); closeLists(); out.push("<hr>"); continue; }
+    const q = line.match(/^\s*&gt;\s?(.*)$/);
+    if (q) { flushPara(); closeLists(); out.push(`<blockquote>${mdInline(q[1])}</blockquote>`); continue; }
+
+    const li = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+    if (li) {
+      flushPara();
+      const indent = li[1].replace(/\t/g, "    ").length;
+      const type = /\d/.test(li[2]) ? "ol" : "ul";
+      const top = lists[lists.length - 1];
+      if (!top || indent > top.indent) {
+        out.push(`<${type}><li>`); lists.push({ type, indent });
+      } else {
+        closeLists(indent);
+        const cur = lists[lists.length - 1];
+        if (cur && cur.indent === indent && cur.type === type) {
+          out.push("</li><li>");
+        } else {
+          if (cur && cur.indent === indent) out.push(`</li></${lists.pop().type}>`);
+          out.push(`<${type}><li>`); lists.push({ type, indent });
+        }
+      }
+      out.push(mdInline(li[3]));
+      continue;
+    }
+    if (lists.length && /^\s+/.test(line)) { out.push("<br>" + mdInline(line.trim())); continue; }
+    closeLists();
+    para.push(line.trim());
+  }
+  flushPara(); closeLists();
+  return out.join("");
+}
+
+// ===================== THEME =====================
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  const btn = document.getElementById("btnTheme");
+  if (btn) btn.textContent = theme === "dark" ? "Light" : "Dark";
+  try { localStorage.setItem("theme", theme); } catch (_) {}
+}
+
 // ===================== UI RENDERING (CHAT) =====================
 
 function appendMessage(sender, text) {
@@ -194,7 +287,12 @@ function appendMessage(sender, text) {
 
   const bubble = document.createElement("div");
   bubble.classList.add("message-bubble");
-  bubble.textContent = text;
+  if (isUser) {
+    bubble.textContent = text;
+  } else {
+    bubble.classList.add("md");
+    bubble.innerHTML = renderMarkdown(text);  // input is HTML-escaped first
+  }
 
   const timeEl = document.createElement("div");
   timeEl.classList.add("message-time");
@@ -835,6 +933,11 @@ window.removeDocument     = removeDocument;
 
 function init() {
   console.log("[Init] Nepali Chatbot + Translator UI initializing...");
+  let savedTheme = "light";
+  try { savedTheme = localStorage.getItem("theme") || "light"; } catch (_) {}
+  applyTheme(savedTheme);
+  document.getElementById("btnTheme")?.addEventListener("click", () =>
+    applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
   loadSession();
   bindChipEvents();
   loadSessionHistory();
