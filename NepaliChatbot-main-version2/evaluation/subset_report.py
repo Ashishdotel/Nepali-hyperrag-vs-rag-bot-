@@ -48,7 +48,7 @@ def _vals(by_q, qids, metric):
     return out
 
 
-def report(run_dir: str, keep=None, extra_ks=()) -> str:
+def report(run_dir: str, keep=None, extra_ks=(), baseline: str = BASELINE) -> str:
     config, records = load_run(run_dir)
     table_metrics = TABLE_METRICS + [f"{m}@{k}" for k in extra_ks for m in ("recall", "all_gold")]
     test_metrics = TEST_METRICS + [f"{m}@{k}" for k in extra_ks for m in ("recall", "all_gold")]
@@ -73,14 +73,14 @@ def report(run_dir: str, keep=None, extra_ks=()) -> str:
     lines += ["", "| Metric | Comparison | diff | 95% CI | p (perm.) | p Holm |", "|---|---|---|---|---|---|"]
     for m in test_metrics:
         fam = {}
-        base = _vals(by_q[BASELINE], qids, m)
+        base = _vals(by_q[baseline], qids, m)
         for s in systems:
-            if s == BASELINE:
+            if s == baseline:
                 continue
             other = _vals(by_q[s], qids, m)
             boot = M.paired_bootstrap(base, other)
             perm = M.paired_permutation(base, other)
-            fam[f"{s} vs {BASELINE}"] = {**boot, "p_permutation": perm["p_value"]}
+            fam[f"{s} vs {baseline}"] = {**boot, "p_permutation": perm["p_value"]}
         adj = M.holm({k: v["p_permutation"] for k, v in fam.items()})
         for k, v in fam.items():
             p_h = adj[k]
@@ -98,6 +98,8 @@ def main(argv=None):
                     help="keep only questions with at least this many supporting documents")
     ap.add_argument("--ks", type=int, nargs="*", default=[],
                     help="extra cut-offs for recall@k / all_gold@k, computed from the stored ranking")
+    ap.add_argument("--baseline", default=BASELINE,
+                    help="system every other system is compared with (default: rag)")
     args = ap.parse_args(argv)
     keep = None
     if args.min_docs:
@@ -105,7 +107,7 @@ def main(argv=None):
             qs = json.load(f)["questions"]
         keep = {q["question_id"] for q in qs if len(q.get("supporting_document_ids") or []) >= args.min_docs}
     for run in args.runs:
-        print(report(run, keep, args.ks))
+        print(report(run, keep, args.ks, args.baseline))
         print()
 
 
