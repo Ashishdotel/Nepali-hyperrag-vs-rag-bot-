@@ -4,3 +4,4 @@ __pycache__/
 .env
 data/eval_store/
 evaluation/results/
+data/chatbot_store/

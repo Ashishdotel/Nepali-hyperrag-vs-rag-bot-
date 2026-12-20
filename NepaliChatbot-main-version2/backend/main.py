@@ -55,6 +55,10 @@ async def lifespan(app: FastAPI):
     logger.info(f"  Model:   {settings.ollama_model}")
     logger.info(f"  DB:      {settings.database_url}")
     logger.info(f"  RAG:     {settings.rag_enabled}")
+    from backend.services.chatbot_store import ensure_chatbot_store
+    store = ensure_chatbot_store()
+    logger.info(f"  Store:   {settings.chatbot_store} ({store}) {settings.vector_store_dir}, "
+                f"embeddings {settings.rag_embedding_model}")
     init_db()
     logger.info("=" * 60)
     yield
