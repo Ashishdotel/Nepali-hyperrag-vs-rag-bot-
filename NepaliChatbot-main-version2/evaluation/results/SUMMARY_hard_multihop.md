@@ -808,3 +808,162 @@ Run `abl-hard75-test-20261221-042445` - index `bge-m3`, split test, n = 75
 | mrr | hyp-no-entity-bonus vs hyperrag | -0.053 | [-0.114, +0.003] | 0.085 | 0.304 |
 | mrr | hyp-no-exp-no-entity vs hyperrag | -0.051 | [-0.110, +0.002] | 0.076 | 0.304 |
 
+
+---
+
+# English and code-mixed questions (UNVERIFIED, additional analysis)
+
+- **UNVERIFIED.** The English and code-mixed questions were made by gemma3:12b (temperature 0, seed 42),
+  with `evaluation/translate_questions.py`, from the 47 verified two-hop test questions and the 75
+  human-checked hard test questions. Nobody has checked the translations yet. Review sheets:
+  `evaluation/datasets/multihop_test47_translation_review.csv` and `hard75_translation_review.csv`.
+  Gold documents and answers are unchanged, because the documents are the same.
+- In "code-mixed" questions the sentence stays in Devanagari and names are in English. In 12/47 and 10/75
+  questions the model romanised the whole sentence instead (Devanagari share < 0.3, column
+  `mixed_devanagari_share`). These are still counted.
+- Retrieval only, bge-m3 entity index, the same frozen dev-tuned systems (`tune-bge-m3-20261218-235238/systems.json`),
+  nothing retuned. Each version is compared with the Nepali originals, paired by question
+  (`evaluation/compare_runs.py`), Holm over the 6 (version × system) comparisons for each metric.
+  These test sets were already examined, so this is an additional analysis.
+- Runs: `lang-2hop-{ne,en,mixed}-test-*`, `lang-hard75-{ne,en,mixed}-test-*`.
+
+R@5 / all-gold@5 / MRR
+
+| Set | System | Nepali | English | Code-mixed |
+|---|---|---|---|---|
+| Two-hop (47) | RAG | 0.840 / 0.681 / 0.957 | 0.681 / 0.426 / 0.789 | 0.660 / 0.426 / 0.666 |
+| | HyperRAG | 0.830 / 0.681 / 0.968 | 0.649 / 0.468 / 0.728 | 0.574 / 0.404 / 0.688 |
+| | Hybrid | 0.840 / 0.681 / 0.962 | 0.723 / 0.511 / 0.790 | 0.617 / 0.404 / 0.724 |
+| Hard 3-doc (75) | RAG | 0.604 / 0.253 / 0.830 | 0.418 / 0.093 / 0.606 | 0.400 / 0.107 / 0.640 |
+| | HyperRAG | 0.591 / 0.213 / 0.880 | 0.360 / 0.093 / 0.529 | 0.373 / 0.080 / 0.542 |
+| | Hybrid | 0.653 / 0.280 / 0.853 | 0.404 / 0.093 / 0.588 | 0.418 / 0.093 / 0.588 |
+
+Questions in which the gazetteer found at least one query entity (seeds the hypergraph's entity bonus):
+
+| Set | Nepali | English | Code-mixed |
+|---|---|---|---|
+| Two-hop (47) | 0.91 | 0.13 | 0.57 |
+| Hard 3-doc (75) | 0.99 | 0.19 | 0.76 |
+
+**What it shows (if the translations hold up on review):**
+- All three systems lose a lot on English and code-mixed questions: R@5 drops by 0.12 to 0.26, MRR by
+  0.17 to 0.35. Almost every drop is significant after Holm (exceptions: two-hop English all-gold@5 for
+  HyperRAG and Hybrid, p_Holm 0.061).
+- HyperRAG drops the most in MRR (−0.24 to −0.35). A likely reason is that the gazetteer only matches
+  Devanagari titles: it found an entity in 13–19% of English questions, against 91–99% of Nepali
+  ones, so the entity bonus and expansion seeds mostly fall away. The method was not changed in this run.
+- For a Nepali chatbot that users may query in English or mixed script, this is the main weakness found
+  so far. Two possible fixes for future work are adding English titles (`title_en`) to the gazetteer and
+  translating the query before retrieval. Neither was tried here.
+
+## Full tables
+
+### Two-hop test (47)
+Base: `lang-2hop-ne-test-20261221-050359`
+
+**recall@3**
+
+| Run | System | n | base | other | diff [95% CI] | p | p_Holm |
+|---|---|---|---|---|---|---|---|
+| lang-2hop-en-test-20261221-053720 | rag | 47 | 0.809 | 0.596 | -0.213 [-0.298, -0.128] | 0.000 | 0.001 |
+| lang-2hop-en-test-20261221-053720 | hyperrag | 47 | 0.755 | 0.553 | -0.202 [-0.309, -0.096] | 0.001 | 0.002 |
+| lang-2hop-en-test-20261221-053720 | hybrid | 47 | 0.819 | 0.649 | -0.170 [-0.277, -0.064] | 0.005 | 0.005 |
+| lang-2hop-mixed-test-20261221-053752 | rag | 47 | 0.809 | 0.500 | -0.309 [-0.404, -0.213] | 0.000 | 0.001 |
+| lang-2hop-mixed-test-20261221-053752 | hyperrag | 47 | 0.755 | 0.500 | -0.255 [-0.362, -0.160] | 0.000 | 0.001 |
+| lang-2hop-mixed-test-20261221-053752 | hybrid | 47 | 0.819 | 0.553 | -0.266 [-0.372, -0.170] | 0.000 | 0.001 |
+
+**recall@5**
+
+| Run | System | n | base | other | diff [95% CI] | p | p_Holm |
+|---|---|---|---|---|---|---|---|
+| lang-2hop-en-test-20261221-053720 | rag | 47 | 0.840 | 0.681 | -0.160 [-0.255, -0.074] | 0.002 | 0.006 |
+| lang-2hop-en-test-20261221-053720 | hyperrag | 47 | 0.830 | 0.649 | -0.181 [-0.298, -0.064] | 0.007 | 0.015 |
+| lang-2hop-en-test-20261221-053720 | hybrid | 47 | 0.840 | 0.723 | -0.117 [-0.202, -0.043] | 0.013 | 0.015 |
+| lang-2hop-mixed-test-20261221-053752 | rag | 47 | 0.840 | 0.660 | -0.181 [-0.277, -0.085] | 0.001 | 0.005 |
+| lang-2hop-mixed-test-20261221-053752 | hyperrag | 47 | 0.830 | 0.574 | -0.255 [-0.372, -0.149] | 0.000 | 0.001 |
+| lang-2hop-mixed-test-20261221-053752 | hybrid | 47 | 0.840 | 0.617 | -0.223 [-0.319, -0.138] | 0.000 | 0.001 |
+
+**all_gold@5**
+
+| Run | System | n | base | other | diff [95% CI] | p | p_Holm |
+|---|---|---|---|---|---|---|---|
+| lang-2hop-en-test-20261221-053720 | rag | 47 | 0.681 | 0.426 | -0.255 [-0.426, -0.085] | 0.007 | 0.022 |
+| lang-2hop-en-test-20261221-053720 | hyperrag | 47 | 0.681 | 0.468 | -0.213 [-0.383, -0.043] | 0.030 | 0.061 |
+| lang-2hop-en-test-20261221-053720 | hybrid | 47 | 0.681 | 0.511 | -0.170 [-0.319, -0.021] | 0.057 | 0.061 |
+| lang-2hop-mixed-test-20261221-053752 | rag | 47 | 0.681 | 0.426 | -0.255 [-0.404, -0.106] | 0.004 | 0.018 |
+| lang-2hop-mixed-test-20261221-053752 | hyperrag | 47 | 0.681 | 0.404 | -0.277 [-0.426, -0.149] | 0.001 | 0.007 |
+| lang-2hop-mixed-test-20261221-053752 | hybrid | 47 | 0.681 | 0.404 | -0.277 [-0.426, -0.149] | 0.001 | 0.007 |
+
+**mrr**
+
+| Run | System | n | base | other | diff [95% CI] | p | p_Holm |
+|---|---|---|---|---|---|---|---|
+| lang-2hop-en-test-20261221-053720 | rag | 47 | 0.957 | 0.789 | -0.168 [-0.268, -0.074] | 0.001 | 0.003 |
+| lang-2hop-en-test-20261221-053720 | hyperrag | 47 | 0.968 | 0.728 | -0.240 [-0.368, -0.117] | 0.001 | 0.002 |
+| lang-2hop-en-test-20261221-053720 | hybrid | 47 | 0.962 | 0.790 | -0.171 [-0.281, -0.066] | 0.004 | 0.004 |
+| lang-2hop-mixed-test-20261221-053752 | rag | 47 | 0.957 | 0.666 | -0.291 [-0.407, -0.179] | 0.000 | 0.001 |
+| lang-2hop-mixed-test-20261221-053752 | hyperrag | 47 | 0.968 | 0.688 | -0.280 [-0.408, -0.160] | 0.000 | 0.001 |
+| lang-2hop-mixed-test-20261221-053752 | hybrid | 47 | 0.962 | 0.724 | -0.238 [-0.358, -0.128] | 0.000 | 0.002 |
+
+**Graph seeding: questions in which the gazetteer found at least one query entity**
+
+| Run | share | mean entities |
+|---|---|---|
+| lang-2hop-ne-test-20261221-050359 | 0.91 | 2.49 |
+| lang-2hop-en-test-20261221-053720 | 0.13 | 0.15 |
+| lang-2hop-mixed-test-20261221-053752 | 0.57 | 0.98 |
+
+### Hard 3-doc test (75)
+Base: `lang-hard75-ne-test-20261221-050420`
+
+**recall@3**
+
+| Run | System | n | base | other | diff [95% CI] | p | p_Holm |
+|---|---|---|---|---|---|---|---|
+| lang-hard75-en-test-20261221-053735 | rag | 75 | 0.489 | 0.338 | -0.151 [-0.218, -0.089] | 0.000 | 0.001 |
+| lang-hard75-en-test-20261221-053735 | hyperrag | 75 | 0.502 | 0.307 | -0.196 [-0.271, -0.120] | 0.000 | 0.001 |
+| lang-hard75-en-test-20261221-053735 | hybrid | 75 | 0.529 | 0.329 | -0.200 [-0.267, -0.129] | 0.000 | 0.001 |
+| lang-hard75-mixed-test-20261221-053802 | rag | 75 | 0.489 | 0.329 | -0.160 [-0.218, -0.102] | 0.000 | 0.001 |
+| lang-hard75-mixed-test-20261221-053802 | hyperrag | 75 | 0.502 | 0.307 | -0.196 [-0.276, -0.116] | 0.000 | 0.001 |
+| lang-hard75-mixed-test-20261221-053802 | hybrid | 75 | 0.529 | 0.316 | -0.213 [-0.276, -0.151] | 0.000 | 0.001 |
+
+**recall@5**
+
+| Run | System | n | base | other | diff [95% CI] | p | p_Holm |
+|---|---|---|---|---|---|---|---|
+| lang-hard75-en-test-20261221-053735 | rag | 75 | 0.604 | 0.418 | -0.187 [-0.258, -0.116] | 0.000 | 0.001 |
+| lang-hard75-en-test-20261221-053735 | hyperrag | 75 | 0.591 | 0.360 | -0.231 [-0.316, -0.147] | 0.000 | 0.001 |
+| lang-hard75-en-test-20261221-053735 | hybrid | 75 | 0.653 | 0.404 | -0.249 [-0.333, -0.164] | 0.000 | 0.001 |
+| lang-hard75-mixed-test-20261221-053802 | rag | 75 | 0.604 | 0.400 | -0.204 [-0.267, -0.142] | 0.000 | 0.001 |
+| lang-hard75-mixed-test-20261221-053802 | hyperrag | 75 | 0.591 | 0.373 | -0.218 [-0.307, -0.133] | 0.000 | 0.001 |
+| lang-hard75-mixed-test-20261221-053802 | hybrid | 75 | 0.653 | 0.418 | -0.236 [-0.316, -0.156] | 0.000 | 0.001 |
+
+**all_gold@5**
+
+| Run | System | n | base | other | diff [95% CI] | p | p_Holm |
+|---|---|---|---|---|---|---|---|
+| lang-hard75-en-test-20261221-053735 | rag | 75 | 0.253 | 0.093 | -0.160 [-0.253, -0.067] | 0.002 | 0.006 |
+| lang-hard75-en-test-20261221-053735 | hyperrag | 75 | 0.213 | 0.093 | -0.120 [-0.213, -0.027] | 0.025 | 0.025 |
+| lang-hard75-en-test-20261221-053735 | hybrid | 75 | 0.280 | 0.093 | -0.187 [-0.293, -0.080] | 0.002 | 0.006 |
+| lang-hard75-mixed-test-20261221-053802 | rag | 75 | 0.253 | 0.107 | -0.147 [-0.227, -0.067] | 0.001 | 0.005 |
+| lang-hard75-mixed-test-20261221-053802 | hyperrag | 75 | 0.213 | 0.080 | -0.133 [-0.227, -0.040] | 0.011 | 0.022 |
+| lang-hard75-mixed-test-20261221-053802 | hybrid | 75 | 0.280 | 0.093 | -0.187 [-0.293, -0.080] | 0.001 | 0.005 |
+
+**mrr**
+
+| Run | System | n | base | other | diff [95% CI] | p | p_Holm |
+|---|---|---|---|---|---|---|---|
+| lang-hard75-en-test-20261221-053735 | rag | 75 | 0.830 | 0.606 | -0.224 [-0.316, -0.134] | 0.000 | 0.001 |
+| lang-hard75-en-test-20261221-053735 | hyperrag | 75 | 0.880 | 0.529 | -0.351 [-0.448, -0.257] | 0.000 | 0.001 |
+| lang-hard75-en-test-20261221-053735 | hybrid | 75 | 0.853 | 0.595 | -0.258 [-0.349, -0.172] | 0.000 | 0.001 |
+| lang-hard75-mixed-test-20261221-053802 | rag | 75 | 0.830 | 0.640 | -0.190 [-0.291, -0.096] | 0.000 | 0.001 |
+| lang-hard75-mixed-test-20261221-053802 | hyperrag | 75 | 0.880 | 0.542 | -0.338 [-0.441, -0.240] | 0.000 | 0.001 |
+| lang-hard75-mixed-test-20261221-053802 | hybrid | 75 | 0.853 | 0.588 | -0.265 [-0.363, -0.171] | 0.000 | 0.001 |
+
+**Graph seeding: questions in which the gazetteer found at least one query entity**
+
+| Run | share | mean entities |
+|---|---|---|
+| lang-hard75-ne-test-20261221-050420 | 0.99 | 3.03 |
+| lang-hard75-en-test-20261221-053735 | 0.19 | 0.21 |
+| lang-hard75-mixed-test-20261221-053802 | 0.76 | 1.32 |
