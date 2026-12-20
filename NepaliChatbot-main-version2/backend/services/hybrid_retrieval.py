@@ -218,6 +218,31 @@ def retrieve_hybrid(query: str, k: Optional[int] = None, store_dir: Optional[str
     return out
 
 
+# Settings chosen on the dev split in the experiments
+# (evaluation/results/tune-bge-m3-20261218-235238/systems.json), 5 passages each.
+CHAT_MODES = {
+    "rag":      {"k": 5, "rerank": "lexical"},
+    "hyperrag": {"top_k": 2, "hops": 1, "expand_limit": 3, "passages": 5, "entity_weight": 0.3},
+    "hybrid":   {"k": 5, "candidates": 10, "method": "rrf", "seed_k": 2, "hops": 1,
+                 "expand_limit": 3, "entity_weight": 0.3},
+}
+
+
+def retrieve_mode(query: str, mode: Optional[str] = None) -> List[Dict]:
+    """Chat retrieval for an explicit mode (rag / hyperrag / hybrid) with the tuned
+    settings; None keeps the server default (settings.retrieval_mode)."""
+    if mode is None:
+        return retrieve(query)
+    if mode not in CHAT_MODES:
+        raise ValueError(f"unknown retrieval mode: {mode}")
+    params = CHAT_MODES[mode]
+    if mode == "rag":
+        return retrieve_vector(query, **params)
+    if mode == "hyperrag":
+        return retrieve_hypergraph(query, **params)
+    return retrieve_hybrid(query, **params)
+
+
 def retrieve(query: str) -> List[Dict]:
     """Chatbot entry point: dispatch on settings.retrieval_mode."""
     mode = settings.retrieval_mode

@@ -5,7 +5,7 @@ Added: UserRegister, UserLogin, TokenResponse, UserProfile
 """
 
 from pydantic import BaseModel, Field, EmailStr
-from typing import Optional, List
+from typing import Literal, Optional, List
 from datetime import datetime
 
 
@@ -15,6 +15,22 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     session_id: Optional[str] = Field(default=None)
     language: str = Field(default="ne", description="Response language code (ne, en, hi, zh, etc.)")
+    retrieval_mode: Optional[Literal["rag", "hyperrag", "hybrid"]] = Field(
+        default=None,
+        description="Retriever for document context: rag, hyperrag or hybrid. "
+                    "Omit to use the server setting (RETRIEVAL_MODE).")
+
+
+class SourcePassage(BaseModel):
+    n: int = Field(..., description="Citation number used in the reply, [n]")
+    title: str
+    source: Optional[str] = None
+    page: Optional[int] = None
+    snippet: str
+    retriever: str = Field(..., description="vector, hypergraph or hybrid")
+    found_by: List[str] = Field(default_factory=list)
+    expanded: bool = Field(default=False, description="Reached through graph expansion (multi-hop)")
+    via: List[str] = Field(default_factory=list, description="Entities the expansion went through")
 
 
 class ChatResponse(BaseModel):
@@ -23,6 +39,8 @@ class ChatResponse(BaseModel):
     model_used: str
     timestamp: datetime
     rag_used: bool = Field(default=False)
+    retrieval_mode: Optional[str] = Field(default=None)
+    sources: List[SourcePassage] = Field(default_factory=list)
 
 
 class HealthResponse(BaseModel):

@@ -42,18 +42,21 @@ async def chat(
     )
 
     try:
-        bot_reply, session_id, rag_used = process_chat(
+        bot_reply, session_id, rag_used, sources = process_chat(
             db=db,
             user_message=request.message,
             session_id=request.session_id,
-            language=request.language
+            language=request.language,
+            retrieval_mode=request.retrieval_mode,
         )
         return ChatResponse(
             reply=bot_reply,
             session_id=session_id,
             model_used=settings.ollama_model,
             timestamp=datetime.utcnow(),
-            rag_used=rag_used
+            rag_used=rag_used,
+            retrieval_mode=request.retrieval_mode or settings.retrieval_mode,
+            sources=sources,
         )
 
     except Exception as e:
