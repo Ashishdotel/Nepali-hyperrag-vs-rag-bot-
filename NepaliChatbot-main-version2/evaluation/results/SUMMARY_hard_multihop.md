@@ -655,3 +655,26 @@ Run `gen-ver75-ent-test-20261220-014110` - index `bge-m3`, split test, n = 75
 | mrr | hyperrag vs rag | +0.050 | [-0.018, +0.119] | 0.172 | 0.343 |
 | mrr | hybrid vs rag | +0.023 | [-0.051, +0.099] | 0.575 | 0.575 |
 
+
+## LLM judge on the same 225 answers (llama3.1, not reliable enough to report as a main result)
+
+- Judge: llama3.1:latest (a different model family from the gemma3 generator), `evaluation.judge`, temperature 0,
+  run on a copy of the run folder (`gen-ver75-ent-judged-llama3.1`, 06:2x-08:13 local, 225/225 judged, 0 errors).
+  A first attempt with qwen3:8b returned empty output (its thinking used up the 64-token limit); it was stopped and
+  discarded (`judge-ver75-qwen3-failed.log`).
+
+| System | judge_correct | judge_faithful | judge_relevant |
+|---|---|---|---|
+| RAG (rerank) | 0.453 | 0.640 | 0.920 |
+| HyperRAG | 0.453 | 0.640 | 0.907 |
+| Hybrid | 0.440 | 0.680 | 0.880 |
+
+No judged difference vs RAG is significant (all p_Holm >= 0.76).
+
+**Judge validity:** judge_correct agrees with the automatic answer_correct on 78% of answers. In 48 cases the judge
+says correct and the automatic metric says wrong: some are fair (partial-form matches such as "१३" vs "१३ देश",
+spelling variants), but 14 of the 48 are refusals ("मलाई थाहा छैन") and others are plainly wrong (for example
+"१९८४" for gold "१९८८", "गण्डकी अञ्चल" for gold "पोखरा"). The judge is therefore too lenient to use without a
+human agreement check. The automatic answer_correct is a lower bound (strict containment); the true accuracy lies
+between 0.25 and 0.45 for every system, and the ranking of systems is the same under both measures (no system
+differs from RAG). Before quoting judge numbers, label about 30 answers by hand and report agreement.
