@@ -31,6 +31,7 @@ from backend import memory
 from backend import llm
 from backend import rag
 from backend.utils.logger import get_logger
+from backend.utils.language import resolve_language
 
 logger = get_logger(__name__)
 
@@ -50,6 +51,8 @@ def process_chat(
     """
 
     # Step 1: Generate session ID for new conversations
+    language = resolve_language(language, user_message)
+
     if not session_id:
         session_id = str(uuid.uuid4())
         logger.info(f"New session started: {session_id}")

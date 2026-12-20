@@ -14,7 +14,8 @@ from datetime import datetime
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     session_id: Optional[str] = Field(default=None)
-    language: str = Field(default="ne", description="Response language code (ne, en, hi, zh, etc.)")
+    language: str = Field(default="ne", description="Response language code (ne, en, hi, zh, etc.), or auto: "
+                                               "Nepali for a Devanagari question, else English")
     retrieval_mode: Optional[Literal["rag", "hyperrag", "hybrid"]] = Field(
         default=None,
         description="Retriever for document context: rag, hyperrag or hybrid. "
