@@ -132,6 +132,10 @@ def main(argv=None) -> int:
         systems = (experiment.ablation_systems(a.ablation, a.budget) if a.ablation
                    else experiment.main_systems(a.budget))
 
+    if any(s.get("xling") for s in systems):  # English titles for cross-lingual linking
+        n_alias = graph.set_english_titles(load_json(a.corpus)["documents"])
+        print(f"cross-lingual linking: {n_alias} English title aliases")
+
     if a.resume:
         run_dir = a.resume
         with open(os.path.join(run_dir, "config.json"), encoding="utf-8") as f:

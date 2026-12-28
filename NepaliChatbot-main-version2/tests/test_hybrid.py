@@ -51,3 +51,25 @@ def test_three_retrievers_on_one_store_share_passage_budget(offline):
     assert {i["retriever"] for i in v} == {"vector"}
     assert {i["retriever"] for i in h} == {"hypergraph"}
     assert all(i["found_by"] for i in y)
+
+
+def test_lexical_rerank_for_graph_and_hybrid_keeps_budget(offline):
+    store = str(offline / "store")
+    docs = [{"doc_id": c["doc_id"], "title": c["title"], "title_en": c["title_en"], "text": c["text"],
+             "source": "t", "url": "", "license": "x", "language": "ne"} for c in CHUNKS]
+    path = offline / "corpus.json"
+    path.write_text(json.dumps({"version": "t", "documents": docs}, ensure_ascii=False), encoding="utf-8")
+    rs.ingest_json_corpus(str(path), store_dir=store, rebuild=True)
+    q = "काठमाडौं रहेको प्रदेशको राजधानी कुन हो?"
+    qv = fake_embed([q])[0]
+    plain = hr.retrieve_hypergraph(q, top_k=1, hops=1, expand_limit=1, passages=2, store_dir=store, query_vector=qv)
+    h = hr.retrieve_hypergraph(q, top_k=1, hops=1, expand_limit=1, passages=2, store_dir=store,
+                               query_vector=qv, rerank="lexical")
+    y = hr.retrieve_hybrid(q, k=2, store_dir=store, query_vector=qv, seed_k=1, hops=1, expand_limit=1,
+                           rerank="lexical")
+    assert 0 < len(h) <= 2 and 0 < len(y) <= 2
+    assert all("pre_rerank_score" in i and 0 <= i["score"] <= 1 for i in h + y)
+    assert [i["rank"] for i in h] == list(range(1, len(h) + 1)) == [i["rank"] for i in y][:len(h)]
+    assert all("pre_rerank_score" not in i for i in plain)
+    scores = [i["score"] for i in h]
+    assert scores == sorted(scores, reverse=True)

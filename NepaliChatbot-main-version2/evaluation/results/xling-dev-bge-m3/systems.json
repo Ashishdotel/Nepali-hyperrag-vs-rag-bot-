@@ -1,0 +1,91 @@
+{
+  "index": "bge-m3",
+  "index_version": "4c19be7031ee",
+  "budget": 5,
+  "note": "dev-only choice of cross-lingual linking (off / alias / alias+embed 0.85, threshold from xling_check entity F1 on dev); other settings frozen from tune-bge-m3-20261218-235238",
+  "systems": [
+    {
+      "retriever": "vector",
+      "k": 5,
+      "rerank": "lexical",
+      "name": "rag"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyperrag"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyperrag-xalias",
+      "xling": {
+        "mode": "alias"
+      }
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyperrag-xembed",
+      "xling": {
+        "mode": "alias+embed",
+        "threshold": 0.85
+      }
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid"
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid-xalias",
+      "xling": {
+        "mode": "alias"
+      }
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid-xembed",
+      "xling": {
+        "mode": "alias+embed",
+        "threshold": 0.85
+      }
+    }
+  ]
+}

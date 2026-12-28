@@ -1,0 +1,36 @@
+{
+  "index": "bge-m3",
+  "index_version": "4c19be7031ee",
+  "budget": 5,
+  "note": "frozen settings of tune-bge-m3-20261218-235238 plus the reranker chosen on dev in rerankdev-all-* (HyperRAG: none; Hybrid: lexical)",
+  "systems": [
+    {
+      "retriever": "vector",
+      "k": 5,
+      "rerank": "lexical",
+      "name": "rag"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyperrag"
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid",
+      "rerank": "lexical"
+    }
+  ]
+}

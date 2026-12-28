@@ -1,0 +1,81 @@
+{
+  "index": "bge-m3",
+  "index_version": "4c19be7031ee",
+  "budget": 5,
+  "note": "dev-only choice of the reranker for the graph systems (none / lexical / lexical-pos); other settings frozen from tune-bge-m3-20261218-235238",
+  "systems": [
+    {
+      "retriever": "vector",
+      "k": 5,
+      "rerank": "lexical",
+      "name": "rag"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyperrag"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyperrag-rerank",
+      "rerank": "lexical"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyperrag-rerankpos",
+      "rerank": "lexical-pos"
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid"
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid-rerank",
+      "rerank": "lexical"
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid-rerankpos",
+      "rerank": "lexical-pos"
+    }
+  ]
+}

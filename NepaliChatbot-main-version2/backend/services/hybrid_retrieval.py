@@ -83,6 +83,32 @@ def _rerank_lexical(query: str, items: List[Dict], weight: float = 0.3) -> List[
     return items
 
 
+def _rerank_lexical_normalised(query: str, items: List[Dict], weight: float = 0.3,
+                               prior: str = "score") -> List[Dict]:
+    """The lexical reranker for retrievers whose scores are not cosines (graph, fusion).
+
+    prior "score"     ("lexical"):     the retriever's scores, min-max scaled to 0..1
+    prior "position"  ("lexical-pos"): the position in the retriever's list, 1 (first) .. 0 (last)
+    The prior is mixed with the word-overlap share with the same weight as
+    for RAG; the original score is kept as "pre_rerank_score".
+    """
+    n = len(items)
+    if prior == "position":
+        scaled = [1.0 - pos / (n - 1) if n > 1 else 1.0 for pos in range(n)]
+    else:
+        scaled = _minmax([float(it.get("score") or 0) for it in items])
+    for it, v in zip(items, scaled):
+        it["pre_rerank_score"] = it.get("score")
+        it["score"] = v
+    items = _rerank_lexical(query, items, weight)
+    for it in items:
+        it.pop("vector_score", None)
+    return items
+
+
+GRAPH_RERANKERS = {"lexical": "score", "lexical-pos": "position"}
+
+
 def retrieve_vector(query: str, k: Optional[int] = None, store_dir: Optional[str] = None,
                     query_vector: Optional[np.ndarray] = None, rerank: str = "none",
                     rerank_candidates: Optional[int] = None) -> List[Dict]:
@@ -108,8 +134,16 @@ def retrieve_hypergraph(query: str, top_k: Optional[int] = None, hops: Optional[
                         store_dir: Optional[str] = None,
                         query_vector: Optional[np.ndarray] = None,
                         graph: Optional[HyperGraphService] = None,
-                        entity_weight: Optional[float] = None) -> List[Dict]:
-    """HyperRAG: seed hyperedges, entity expansion, returned as passages."""
+                        entity_weight: Optional[float] = None,
+                        xling: Optional[Dict] = None, rerank: str = "none") -> List[Dict]:
+    """HyperRAG: seed hyperedges, entity expansion, returned as passages.
+
+    rerank="lexical" | "lexical-pos": take twice the seeds, expansions and
+    passages, rerank them with the lexical reranker and keep `passages`.
+
+    xling: optional cross-lingual entity linking for English / code-mixed
+    queries ({"mode": "alias" | "alias+embed", "threshold": t}); off if None.
+    """
     top_k = top_k or settings.hypergraph_top_k
     hops = settings.hypergraph_expand_hops if hops is None else hops
     expand_limit = settings.hypergraph_expand_limit if expand_limit is None else expand_limit
@@ -121,10 +155,16 @@ def retrieve_hypergraph(query: str, top_k: Optional[int] = None, hops: Optional[
         query_vector = rag_service.embed_texts([query])[0]
     if graph.edge_vectors is None:
         logger.warning("Hyperedge vectors missing - using lexical seed scoring")
-    results = graph.search(query, query_vector=query_vector, seed_k=top_k, hops=hops,
-                           expand_limit=expand_limit, passages=passages,
-                           entity_weight=entity_weight)
+    if xling and xling.get("mode", "off") != "off":
+        xling = {**xling, "embed_fn": rag_service.embed_texts}
+    wide = 2 if rerank in GRAPH_RERANKERS else 1
+    passages = passages or (top_k + expand_limit)
+    results = graph.search(query, query_vector=query_vector, seed_k=top_k * wide, hops=hops,
+                           expand_limit=expand_limit * wide, passages=passages * wide,
+                           entity_weight=entity_weight, xling=xling)
     results = dedupe_passages(results)
+    if rerank in GRAPH_RERANKERS:
+        results = _rerank_lexical_normalised(query, results, prior=GRAPH_RERANKERS[rerank])[:passages]
     for rank, item in enumerate(results, start=1):
         item["rank"] = rank
     logger.info(f"Hypergraph: {sum(not r['expanded'] for r in results)} seed + "
@@ -197,8 +237,12 @@ def retrieve_hybrid(query: str, k: Optional[int] = None, store_dir: Optional[str
                     rrf_k: Optional[int] = None, vector_weight: Optional[float] = None,
                     candidates: Optional[int] = None, graph: Optional[HyperGraphService] = None,
                     hops: Optional[int] = None, expand_limit: Optional[int] = None,
-                    seed_k: Optional[int] = None, entity_weight: Optional[float] = None) -> List[Dict]:
-    """Hybrid RAG: fuse vector passages and hypergraph passages into k passages."""
+                    seed_k: Optional[int] = None, entity_weight: Optional[float] = None,
+                    xling: Optional[Dict] = None, rerank: str = "none") -> List[Dict]:
+    """Hybrid RAG: fuse vector passages and hypergraph passages into k passages.
+
+    rerank="lexical" | "lexical-pos": fuse into 2k passages, rerank them, keep k.
+    """
     k = k or (settings.rag_top_k + settings.hypergraph_expand_limit)
     candidates = candidates or k
     method = method or settings.hybrid_fusion
@@ -209,8 +253,15 @@ def retrieve_hybrid(query: str, k: Optional[int] = None, store_dir: Optional[str
     vec = retrieve_vector(query, k=candidates, store_dir=store_dir, query_vector=query_vector)
     hyp = retrieve_hypergraph(query, top_k=seed_k, hops=hops, expand_limit=expand_limit,
                               passages=candidates, store_dir=store_dir,
-                              query_vector=query_vector, graph=graph, entity_weight=entity_weight)
-    out = fuse(vec, hyp, k, method=method, rrf_k=rrf_k, vector_weight=vector_weight)
+                              query_vector=query_vector, graph=graph, entity_weight=entity_weight,
+                              xling=xling)
+    if rerank in GRAPH_RERANKERS:
+        out = fuse(vec, hyp, 2 * k, method=method, rrf_k=rrf_k, vector_weight=vector_weight)
+        out = _rerank_lexical_normalised(query, out, prior=GRAPH_RERANKERS[rerank])[:k]
+        for rank, item in enumerate(out, start=1):
+            item["rank"] = rank
+    else:
+        out = fuse(vec, hyp, k, method=method, rrf_k=rrf_k, vector_weight=vector_weight)
     both = sum(1 for r in out if len(r["found_by"]) == 2)
     logger.info(f"Hybrid ({method}): {len(out)} passages, {both} from both retrievers, "
                 f"{sum(r['found_by'] == ['vector'] for r in out)} vector only, "

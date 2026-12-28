@@ -1192,3 +1192,94 @@ Run `tuned-bge-m3-sh-test-test-20261218-235603`
 | mrr | hyperrag vs rag | 200 | -0.040 | 0.157 | 0.91 | 151 | 0.034 |
 | mrr | hybrid vs rag | 200 | -0.024 | 0.123 | 0.68 | 257 | 0.027 |
 
+
+---
+
+# Lexical reranker for the graph systems (chosen on dev, tested once)
+
+- Why: RAG's dev-tuned setting already used the lexical reranker (cosine mixed with the share of query words
+  found, weight 0.3), but HyperRAG and Hybrid had no reranker option, so the comparison favoured RAG.
+- Option (`rerank` in a system config; default "none", so old runs are unchanged): the graph system retrieves
+  twice its pool (HyperRAG: 2x seeds, 2x expansions, 2x passages; Hybrid: fuses 2k passages), reranks with the
+  same word-overlap share and weight, and keeps its budget of 5. Two ways to turn the graph/fusion scores into the
+  0..1 prior: `lexical` (min-max of the retriever's scores) and `lexical-pos` (position in the retriever's list).
+- Dev choice (frozen settings otherwise; same objective as tune_dev: mean of two-hop and single-hop dev recall@3;
+  `rerank-dev-bge-m3-all/systems.json`, runs `rerankdev-all-mh-dev-20261229-021304`, `rerankdev-all-sh-dev-20261229-021346`):
+
+| System | none | lexical | lexical-pos | chosen |
+|---|---|---|---|---|
+| HyperRAG | 0.897 | 0.687 | 0.896 | none |
+| Hybrid | 0.902 | 0.914 | 0.905 | lexical |
+
+  (HyperRAG with min-max scores collapses: its expansion edges carry higher raw scores than its seeds, so the
+  min-max prior undoes the seed-first order. Exploratory dev folders `rerankdev-mh/sh-*`, `rerankdev2-*` were the
+  first tries of the same two variants; the numbers are identical to the table.)
+- The frozen systems reproduce the earlier dev numbers exactly (RAG / HyperRAG / Hybrid two-hop dev R@3 0.824),
+  so the code change does not alter the old configurations.
+- Test, once (`rerank-final-bge-m3/systems.json`: RAG and HyperRAG unchanged, Hybrid + lexical reranker):
+
+| Set (n) | Hybrid before -> with reranker: R@3 / R@5 / all-gold@5 / MRR |
+|---|---|
+| Single-hop test (200) | 0.980 / 0.990 / 0.990 / 0.957 -> 0.985 / 0.995 / 0.995 / 0.984 |
+| Two-hop test (47) | 0.819 / 0.840 / 0.681 / 0.962 -> 0.851 / 0.883 / 0.766 / 0.930 |
+| Hard 3-doc test (75) | 0.529 / 0.653 / 0.280 / 0.853 -> 0.551 / 0.653 / 0.240 / 0.870 |
+
+- Paired with the old Hybrid (compare_runs, Holm per metric): only single-hop MRR changes significantly
+  (+0.027, p_Holm 0.004). Two-hop gains (+0.03 R@3, +0.04 R@5, +0.09 all-gold@5) and the hard-set changes are
+  not significant.
+- Hybrid vs RAG with the reranker: the earlier single-hop MRR deficit disappears (0.984 vs 0.981, p_Holm 0.56);
+  two-hop and hard differences vs RAG remain not significant (smallest p_Holm 0.07, hard R@3 +0.062). Runs
+  `rerankfinal-sh-test-20261229-021537`, `rerankfinal-mh-test-20261229-021659`, `rerankfinal-hard75-test-20261229-021725`.
+- Reading: giving the graph systems the same reranking option as RAG removes Hybrid's single-hop ranking weakness;
+  it does not make any system significantly better than RAG on multi-hop questions. HyperRAG does not gain from it.
+
+---
+
+# Cross-lingual entity linking for English and code-mixed questions (chosen on dev, tested once)
+
+- Why: the graph is seeded by a Nepali gazetteer, so an English question ("...Rabi Lamichhane...") found almost no
+  query entities and HyperRAG/Hybrid lost their graph signal; RAG was unaffected because bge-m3 is multilingual.
+- Option (`xling` in a system config; default off, so old runs are unchanged):
+  - `alias`: English document titles (`title_en` in the corpus) become aliases of their Nepali graph node (2,308 on
+    the bge-m3 graph); Latin-script spans of the question are matched greedily, longest first (up to 5 tokens,
+    first token capitalised; Nepali case endings such as "Chinaको" are split off).
+  - `alias+embed`: leftover capitalised spans are also embedded and linked to the nearest node label when the
+    cosine is at least a threshold.
+- Entity check (`evaluation/xling_check.py`): reference = entities the normal matcher finds in the original Nepali
+  question; scored on the translated question. Dev (54 two-hop dev questions, machine-translated with gemma3:12b,
+  unverified, used only for choosing):
+
+| Dev set | Linking | seeded | precision | recall | F1 |
+|---|---|---|---|---|---|
+| English | off | 0.19 | 0.10 | 0.01 | 0.01 |
+| English | alias | 0.76 | 0.66 | 0.27 | 0.39 |
+| English | alias+embed 0.85 | 0.78 | 0.66 | 0.28 | 0.39 |
+| Mixed | off | 0.56 | 0.91 | 0.36 | 0.51 |
+| Mixed | alias | 0.70 | 0.89 | 0.54 | 0.67 |
+| Mixed | alias+embed 0.85 | 0.70 | 0.89 | 0.55 | 0.68 |
+
+  (thresholds 0.6-0.85 tried; lower thresholds raise seeding but lower precision, F1 flat; 0.85 taken forward.)
+- Retrieval on the same dev translations (`xling-dev-bge-m3/systems.json`; runs `xlingdev-en-*`, `xlingdev-mixed-*`):
+  alias and alias+embed 0.85 gave identical results, so the simpler `alias` was chosen. Dev R@3 English:
+  HyperRAG 0.537 -> 0.583, Hybrid 0.593 -> 0.639; mixed: HyperRAG 0.491 -> 0.565, Hybrid 0.574 -> 0.630 (RAG 0.556 / 0.602).
+- Test, once (`xling-final-bge-m3/systems.json`: frozen settings + `xling: alias` on HyperRAG and Hybrid; RAG
+  unchanged), on the checked translations used before; base = the earlier `lang-*-checked` runs:
+
+| Set (n) | RAG R@5 / AG@5 / MRR | HyperRAG before -> after | Hybrid before -> after |
+|---|---|---|---|
+| Two-hop English (29) | 0.672 / 0.379 / 0.772 | 0.655 / 0.483 / 0.714 -> 0.707 / 0.517 / 0.845 | 0.741 / 0.517 / 0.774 -> 0.776 / 0.586 / 0.803 |
+| Two-hop mixed (37) | 0.622 / 0.378 / 0.636 | 0.540 / 0.378 / 0.676 -> 0.622 / 0.486 / 0.716 | 0.581 / 0.378 / 0.713 -> 0.622 / 0.460 / 0.752 |
+| Hard English (44) | 0.424 / 0.091 / 0.589 | 0.341 / 0.068 / 0.490 -> 0.462 / 0.159 / 0.608 | 0.394 / 0.091 / 0.567 -> 0.470 / 0.136 / 0.611 |
+| Hard mixed (55) | 0.436 / 0.109 / 0.704 | 0.442 / 0.091 / 0.626 -> 0.473 / 0.145 / 0.673 | 0.473 / 0.109 / 0.675 -> 0.521 / 0.145 / 0.698 |
+
+- Entity check on the test translations (all 47 / 75 questions, including unchecked ones): English seeded 0.13 ->
+  0.57 (two-hop) and 0.19 -> 0.85 (hard); mixed 0.57 -> 0.79 and 0.76 -> 0.93; precision 0.65-0.92.
+- Paired against the old runs (compare_runs, Holm per metric): every change is upward, but only two are
+  significant: hard English HyperRAG R@5 +0.121 (p_Holm 0.010) and hard English Hybrid R@3 +0.083 (p_Holm 0.028).
+- Against RAG after the change, no difference is significant on any of the four sets (smallest p_Holm 0.08,
+  two-hop mixed Hybrid MRR +0.116).
+- Reading: the earlier English/mixed weakness of the graph systems was mostly a linking failure, not a property of
+  the graph. With English titles as aliases the graph systems recover and sit at or above RAG, but the sets are
+  small (29-55 questions), so this is evidence of a fix, not of an advantage over RAG. Recall of entities stays
+  low (about 0.3 for English) because only document titles are aliased; relation words and non-title entities
+  are still Nepali-only. Runs `xlingfinal-{2hop,hard75}-{en,mixed}-test-20261229-0221*/0222*`.
