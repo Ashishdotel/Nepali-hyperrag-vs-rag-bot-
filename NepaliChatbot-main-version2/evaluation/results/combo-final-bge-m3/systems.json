@@ -1,0 +1,42 @@
+{
+  "index": "bge-m3",
+  "index_version": "4c19be7031ee",
+  "budget": 5,
+  "note": "final improved systems: frozen settings + dev-chosen cross-lingual linking (HyperRAG, Hybrid) + dev-chosen lexical reranker (Hybrid); combination checked on dev in combodev-*",
+  "systems": [
+    {
+      "retriever": "vector",
+      "k": 5,
+      "rerank": "lexical",
+      "name": "rag"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyperrag",
+      "xling": {
+        "mode": "alias"
+      }
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid",
+      "rerank": "lexical",
+      "xling": {
+        "mode": "alias"
+      }
+    }
+  ]
+}

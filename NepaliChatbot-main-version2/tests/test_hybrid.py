@@ -73,3 +73,23 @@ def test_lexical_rerank_for_graph_and_hybrid_keeps_budget(offline):
     assert all("pre_rerank_score" not in i for i in plain)
     scores = [i["score"] for i in h]
     assert scores == sorted(scores, reverse=True)
+
+
+def test_chat_modes_link_english_titles_from_store_metadata(offline):
+    store = str(offline / "store")
+    docs = [{"doc_id": c["doc_id"], "title": c["title"], "title_en": c["title_en"], "text": c["text"],
+             "source": "t", "url": "", "license": "x", "language": "ne"} for c in CHUNKS]
+    path = offline / "corpus.json"
+    path.write_text(json.dumps({"version": "t", "documents": docs}, ensure_ascii=False), encoding="utf-8")
+    rs.ingest_json_corpus(str(path), store_dir=store, rebuild=True)
+    graph = hr.load_graph(store)
+    graph._en_aliases = {}
+    assert hr.ensure_english_titles(graph, store) > 0
+    assert hr.CHAT_MODES["hybrid"]["rerank"] == "lexical"
+    assert hr.CHAT_MODES["hyperrag"]["xling"]["mode"] == "alias"
+    en = next(c["title_en"] for c in CHUNKS if c.get("title_en"))
+    q = f"Which province is {en} in?"
+    out = hr.retrieve_hypergraph(q, top_k=2, hops=1, expand_limit=1, passages=3, store_dir=store,
+                                 query_vector=fake_embed([q])[0], xling={"mode": "alias"})
+    assert graph.query_entities(q, xling={"mode": "alias"})
+    assert 0 < len(out) <= 3

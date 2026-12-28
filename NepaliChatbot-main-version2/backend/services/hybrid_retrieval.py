@@ -48,6 +48,19 @@ def load_graph(store_dir: Optional[str] = None) -> HyperGraphService:
     return graph
 
 
+def ensure_english_titles(graph: HyperGraphService, store_dir: Optional[str] = None) -> int:
+    """English title aliases for cross-lingual linking, read from the store's own
+    chunk metadata (title / title_en), when no caller has set them (the chatbot).
+    The experiments set them from the corpus file in run_eval instead."""
+    docs = {}
+    for m in rag_service._load_metadata(store_dir):
+        if m.get("title_en") and m.get("title"):
+            docs.setdefault(m.get("doc_id") or m["title"], {"title": m["title"], "title_en": m["title_en"]})
+    n = graph.set_english_titles(docs.values()) if docs else 0
+    logger.info(f"Cross-lingual linking: {n} English title aliases")
+    return n
+
+
 def passage_key(item: Dict) -> str:
     """Identity of a passage across retrievers."""
     return item.get("chunk_key") or f"{item.get('source')}#{item.get('chunk_index')}"
@@ -157,6 +170,8 @@ def retrieve_hypergraph(query: str, top_k: Optional[int] = None, hops: Optional[
         logger.warning("Hyperedge vectors missing - using lexical seed scoring")
     if xling and xling.get("mode", "off") != "off":
         xling = {**xling, "embed_fn": rag_service.embed_texts}
+        if not getattr(graph, "_en_aliases", None):
+            ensure_english_titles(graph, store_dir)
     wide = 2 if rerank in GRAPH_RERANKERS else 1
     passages = passages or (top_k + expand_limit)
     results = graph.search(query, query_vector=query_vector, seed_k=top_k * wide, hops=hops,
@@ -269,13 +284,17 @@ def retrieve_hybrid(query: str, k: Optional[int] = None, store_dir: Optional[str
     return out
 
 
-# Settings chosen on the dev split in the experiments
-# (evaluation/results/tune-bge-m3-20261218-235238/systems.json), 5 passages each.
+# Settings chosen on the dev split in the experiments, 5 passages each:
+# evaluation/results/tune-bge-m3-20261218-235238/systems.json, plus the
+# dev-chosen cross-lingual linking (HyperRAG, Hybrid) and lexical reranker
+# (Hybrid) of evaluation/results/combo-final-bge-m3/systems.json.
 CHAT_MODES = {
     "rag":      {"k": 5, "rerank": "lexical"},
-    "hyperrag": {"top_k": 2, "hops": 1, "expand_limit": 3, "passages": 5, "entity_weight": 0.3},
+    "hyperrag": {"top_k": 2, "hops": 1, "expand_limit": 3, "passages": 5, "entity_weight": 0.3,
+                 "xling": {"mode": "alias"}},
     "hybrid":   {"k": 5, "candidates": 10, "method": "rrf", "seed_k": 2, "hops": 1,
-                 "expand_limit": 3, "entity_weight": 0.3},
+                 "expand_limit": 3, "entity_weight": 0.3, "xling": {"mode": "alias"},
+                 "rerank": "lexical"},
 }
 
 

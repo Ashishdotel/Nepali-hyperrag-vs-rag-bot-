@@ -1307,3 +1307,40 @@ Run `tuned-bge-m3-sh-test-test-20261218-235603`
 - Consequence for the thesis: the published numbers are reproduced exactly from the saved store and to within
   one question from a full rebuild; no conclusion changes (none of the changed metrics was part of a
   significant result). The saved store should be archived with the thesis for exact reproduction.
+
+---
+
+# Final improved systems: reranker + cross-lingual linking together (dev check, tested once)
+
+- Dev check (`combo-dev-bge-m3/systems.json`, runs `combodev-{mh,sh,en,mixed}-dev-*`): Hybrid with both options was
+  equal to the best single option on Nepali dev (two-hop R@3 0.852, single-hop 0.975, the same as reranker only)
+  and best on the English/mixed dev translations (mixed R@3 0.639 vs 0.630 linking only, 0.583 reranker only).
+  So the final configuration is `combo-final-bge-m3/systems.json`: RAG frozen; HyperRAG + linking; Hybrid +
+  linking + lexical reranker.
+- Test, once (R@3 / R@5 / all-gold@5 / MRR):
+
+| Set (n) | RAG | HyperRAG | Hybrid |
+|---|---|---|---|
+| Single-hop (200) | 0.985 / 0.990 / 0.990 / 0.981 | 0.980 / 0.990 / 0.990 / 0.941 | 0.985 / 0.995 / 0.995 / 0.984 |
+| Two-hop (47) | 0.808 / 0.840 / 0.681 / 0.957 | 0.755 / 0.830 / 0.681 / 0.968 | 0.851 / 0.883 / 0.766 / 0.930 |
+| Hard 3-doc (75) | 0.489 / 0.604 / 0.253 / 0.830 | 0.502 / 0.591 / 0.213 / 0.880 | 0.551 / 0.653 / 0.240 / 0.870 |
+| Two-hop English (29) | 0.552 / 0.672 / 0.379 / 0.772 | 0.638 / 0.707 / 0.517 / 0.845 | 0.655 / 0.776 / 0.586 / 0.803 |
+| Two-hop mixed (37) | 0.446 / 0.622 / 0.378 / 0.636 | 0.554 / 0.622 / 0.486 / 0.716 | 0.581 / 0.622 / 0.486 / 0.689 |
+| Hard English (44) | 0.318 / 0.424 / 0.091 / 0.589 | 0.371 / 0.462 / 0.159 / 0.608 | 0.394 / 0.462 / 0.136 / 0.611 |
+| Hard mixed (55) | 0.370 / 0.436 / 0.109 / 0.704 | 0.412 / 0.473 / 0.145 / 0.673 | 0.418 / 0.515 / 0.145 / 0.702 |
+
+- Within-run tests against RAG (paired, Holm over the two comparisons per metric):
+  - Hybrid beats RAG on two-hop mixed: R@3 +0.135 (p_Holm 0.023), all-gold@3 +0.189 (p_Holm 0.044).
+  - HyperRAG stays below RAG on single-hop MRR (-0.040, p_Holm 0.001), as before.
+  - Nothing else is significant.
+- Caution: Holm here corrects within one run only, not across the 7 test sets. With a further Bonferroni factor
+  of 7 the two-hop mixed result would not survive (0.023 x 7 = 0.16). Report it as a consistent direction,
+  not as a confirmed win.
+- Hybrid is at or above RAG on R@3 and R@5 on all 7 sets, and HyperRAG is at or above RAG on 5 of 7.
+- Reading: the final improved Hybrid is the best or joint-best retriever on every set, with no single-hop cost.
+  Its advantage over RAG is consistent but mostly within what the small test sets can resolve.
+- Chatbot: the chat modes (`CHAT_MODES` in `backend/services/hybrid_retrieval.py`) now use this final
+  configuration (HyperRAG + linking; Hybrid + linking + reranker; RAG unchanged). The English title aliases are
+  read from the chatbot store's own chunk metadata (2,308 aliases). Experiment defaults are unchanged.
+  Smoke check with a throwaway database (not a measurement): "What is the capital of Gandaki Province?"
+  HyperRAG and Hybrid retrieved the Gandaki Province article and answered Pokhara; RAG did not retrieve it.

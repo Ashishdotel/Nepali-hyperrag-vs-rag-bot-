@@ -1,0 +1,70 @@
+{
+  "index": "bge-m3",
+  "index_version": "4c19be7031ee",
+  "budget": 5,
+  "note": "dev check: Hybrid with both the dev-chosen reranker and cross-lingual linking",
+  "systems": [
+    {
+      "retriever": "vector",
+      "k": 5,
+      "rerank": "lexical",
+      "name": "rag"
+    },
+    {
+      "retriever": "hypergraph",
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "passages": 5,
+      "entity_weight": 0.3,
+      "name": "hyperrag",
+      "xling": {
+        "mode": "alias"
+      }
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid-rerank",
+      "rerank": "lexical"
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid-xling",
+      "xling": {
+        "mode": "alias"
+      }
+    },
+    {
+      "retriever": "hybrid",
+      "k": 5,
+      "candidates": 10,
+      "method": "rrf",
+      "vector_weight": 0.5,
+      "seed_k": 2,
+      "hops": 1,
+      "expand_limit": 3,
+      "entity_weight": 0.3,
+      "name": "hybrid-both",
+      "rerank": "lexical",
+      "xling": {
+        "mode": "alias"
+      }
+    }
+  ]
+}
