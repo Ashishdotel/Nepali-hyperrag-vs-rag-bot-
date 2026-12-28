@@ -1123,3 +1123,25 @@ Base: `lang-hard75-ne-test-20261221-050420`
 |---|---|---|---|---|---|
 | lang-hard75-en-checked-test-20261221-055411 | 44 | 0.18 | 0.98 | 0.18 | 3.20 |
 | lang-hard75-mixed-checked-test-20261221-055431 | 55 | 0.82 | 1.00 | 1.44 | 3.07 |
+
+---
+
+# Refusal rule for the LLM judge (re-scoring, no new LLM calls)
+
+- Problem: the llama3.1 judge marked 14 refusals ("मलाई थाहा छैन") to answerable questions as correct.
+- Rule (now in `evaluation.judge`, used for every system): a refusal to an answerable question is scored
+  judge_correct = 0; the judge's own score is kept as `judge_correct_raw`. The automatic `answer_correct`
+  already treated refusals as wrong, so it is unchanged.
+- Applied to a copy of the judged run: `gen-ver75-ent-judged-llama3.1-refusalrule` (the original folder is
+  unchanged). Re-scored as wrong: RAG 4, HyperRAG 7, Hybrid 3 answers.
+
+| System | judge_correct before | judge_correct with refusal rule | automatic answer_correct |
+|---|---|---|---|
+| RAG (rerank) | 0.453 | 0.400 | 0.253 |
+| HyperRAG | 0.453 | 0.360 | 0.227 |
+| Hybrid | 0.440 | 0.400 | 0.253 |
+
+- Agreement of judge_correct with answer_correct rises from 77.8% to 84.0%.
+- Still no difference vs RAG (paired sign-flip permutation, Holm over two comparisons: p_Holm = 1.00 for both).
+- The judge remains lenient on wrong answers that are not refusals (see above), so the range for true accuracy
+  becomes about 0.23-0.40; a human check of about 30 answers is still needed before quoting judge numbers.
