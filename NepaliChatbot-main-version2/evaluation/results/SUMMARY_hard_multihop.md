@@ -1283,3 +1283,27 @@ Run `tuned-bge-m3-sh-test-test-20261218-235603`
   small (29-55 questions), so this is evidence of a fix, not of an advantage over RAG. Recall of entities stays
   low (about 0.3 for English) because only document titles are aliased; relation words and non-title entities
   are still Nepali-only. Runs `xlingfinal-{2hop,hard75}-{en,mixed}-test-20261229-0221*/0222*`.
+
+---
+
+# Reproducibility: everything rerun from scratch
+
+- `python -m evaluation.reproduce --run` rebuilt both indexes in a new store (`data/eval_store_repro`; the original
+  `data/eval_store` is never touched) and reran 22 retrieval experiments with the frozen system files (main
+  Nepali tests for both indexes, English/mixed checked sets, ablation, budget 10, reranker and cross-lingual
+  tests) plus the power analysis. All 25 steps exited 0; time about 30 minutes on the PC (log
+  `repro-20261229-022605.log`). `python -m evaluation.repro_check` compares each repro run with the original folder.
+- The rebuilt entity index has the same index_version (4c19be7031ee) and the same 2,445 chunks. The LLM fact
+  index reuses the saved extraction cache (2,445 entries), so no LLM call is repeated.
+- 20 of 22 runs match the original numbers exactly (every metric, every system). Two differ by one question:
+  - ablation two-hop dev, RAG: R@5 0.880 -> 0.870 (question mh-draft-042, the 5th passage changes; its cosine
+    was 0.3352 vs 0.3309 for the replacement);
+  - cross-lingual two-hop English test, Hybrid: R@3 0.655 -> 0.638 (mh-draft-066, two passages with RRF scores
+    0.0161 vs 0.0304 swap places at ranks 3/4).
+- Cause: re-embedding the corpus does not give bit-identical vectors. No vector of the 2,445 is bit-identical,
+  but all agree to cosine >= 0.99986 (max absolute difference 0.0019). Ollama has been updated since the first
+  build (now 0.40.26) and GPU embedding is not bit-exact; I cannot separate the two. Near-ties at the edge of
+  the top-k then flip in about one question per 50-100.
+- Consequence for the thesis: the published numbers are reproduced exactly from the saved store and to within
+  one question from a full rebuild; no conclusion changes (none of the changed metrics was part of a
+  significant result). The saved store should be archived with the thesis for exact reproduction.
