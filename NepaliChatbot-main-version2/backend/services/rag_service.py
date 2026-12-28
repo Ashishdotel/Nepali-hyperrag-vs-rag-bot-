@@ -319,13 +319,42 @@ def _embed_one(base_url: str, model: str, text: str) -> List[float]:
     return vec
 
 
+LOCAL_MODEL_PREFIX = "st:"
+_local_models: Dict[str, object] = {}
+
+
+def _embed_local(path: str, texts: List[str], batch_size: int) -> List[List[float]]:
+    """Embed with a local sentence-transformers model (e.g. a fine-tuned bge-m3).
+
+    Used only when the embedding model name starts with "st:", so the Ollama
+    default is unchanged. Needs the optional sentence-transformers package.
+    """
+    model = _local_models.get(path)
+    if model is None:
+        from sentence_transformers import SentenceTransformer
+        model = SentenceTransformer(path)
+        _local_models[path] = model
+    return model.encode(texts, batch_size=batch_size, normalize_embeddings=True,
+                        convert_to_numpy=True, show_progress_bar=False).tolist()
+
+
 def embed_texts(texts: List[str], batch_size: Optional[int] = None,
                 model: Optional[str] = None) -> np.ndarray:
-    """Embed texts with the configured Ollama model; returns L2-normalised float32 rows."""
+    """Embed texts with the configured model; returns L2-normalised float32 rows.
+
+    The model is an Ollama model name, or "st:<path or hub id>" for a local
+    sentence-transformers model.
+    """
     model = model or settings.rag_embedding_model
     batch_size = batch_size or settings.rag_embed_batch_size
-    base_url = _ollama_base()
     texts = [nepali_text.nfc(t) for t in texts]
+    if model.startswith(LOCAL_MODEL_PREFIX):
+        arr = np.array(_embed_local(model[len(LOCAL_MODEL_PREFIX):], texts, batch_size),
+                       dtype=np.float32).reshape(len(texts), -1)
+        faiss.normalize_L2(arr)
+        logger.info(f"Embedded {len(texts)} texts with {model}: shape={arr.shape}")
+        return arr
+    base_url = _ollama_base()
 
     vectors: List[List[float]] = []
     use_batch = True

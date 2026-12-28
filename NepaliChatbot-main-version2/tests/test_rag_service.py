@@ -99,3 +99,31 @@ def test_format_context_handles_missing_page_and_hides_scores():
     ctx = rs.format_context_for_prompt(chunks, show_scores=False)
     assert "काठमाडौं" in ctx and "सान्दर्भिकता" not in ctx and "पृष्ठ" not in ctx
     assert "0.90" in rs.format_context_for_prompt(chunks)
+
+
+def test_local_model_prefix_uses_sentence_transformers(monkeypatch):
+    """"st:<path>" embeds with a local model and never calls Ollama."""
+    calls = []
+
+    def fake_local(path, texts, batch_size):
+        calls.append((path, len(texts)))
+        return [[3.0, 4.0] for _ in texts]
+
+    def no_ollama(*a, **k):
+        raise AssertionError("Ollama must not be called for st: models")
+
+    monkeypatch.setattr(rs, "_embed_local", fake_local)
+    monkeypatch.setattr(rs, "_embed_batch", no_ollama)
+    monkeypatch.setattr(rs, "_embed_one", no_ollama)
+    arr = rs.embed_texts(["क", "ख"], model="st:models/ft")
+    assert calls == [("models/ft", 2)]
+    assert arr.shape == (2, 2) and abs(float(arr[0] @ arr[0]) - 1.0) < 1e-6
+
+
+def test_default_embedding_model_still_uses_ollama(monkeypatch):
+    seen = []
+    monkeypatch.setattr(rs, "_embed_batch", lambda base, model, texts: seen.append(model) or [[1.0, 0.0]] * len(texts))
+    monkeypatch.setattr(rs, "_embed_local", lambda *a: (_ for _ in ()).throw(AssertionError("local used")))
+    monkeypatch.setattr(settings, "rag_embedding_model", "bge-m3")
+    assert rs.embed_texts(["क"]).shape == (1, 2)
+    assert seen == ["bge-m3"]
