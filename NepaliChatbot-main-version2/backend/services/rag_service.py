@@ -472,6 +472,7 @@ def add_chunks_to_graph(graph: HyperGraphService, chunks: List[Dict], vectors: n
         extract_base_urls=[u.strip() for u in settings.llm_extract_base_urls.split(",") if u.strip()],
         llm_entity_mode=settings.hypergraph_llm_entity_mode,
         llm_add_cooccurrence=settings.hypergraph_llm_add_cooccurrence,
+        llm_retry_fallback=settings.hypergraph_llm_retry_fallback,
     )
 
 

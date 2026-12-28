@@ -254,6 +254,30 @@ Passage:
 {text}"""
 
 
+LLM_RETRY_PROMPT_VERSION = "retry-v1"
+
+LLM_RETRY_PROMPT = """तलको अनुच्छेदबाट तथ्यहरू निकाल्नुहोस्। (Extract the facts stated in the passage below.)
+
+An earlier answer could not be used because its entity names were not found in its evidence sentences.
+Rules:
+- Use only what the passage says. Do not add outside knowledge.
+- "evidence" must be one sentence copied exactly, character for character, from the passage.
+- Every entity name must be copied exactly as it is written inside that evidence sentence, in the same
+  script (Devanagari stays Devanagari). Do not translate names into English, do not use pronouns such
+  as उनी or यो, and do not add titles or surnames that the sentence does not contain.
+- An entity may keep a case ending (मा, को, ले, लाई, बाट, हरू) if that is how it appears in the sentence.
+- Each fact names at least one entity; prefer facts that link two entities.
+- "relation" is a short label in English, such as capital_of, located_in, part_of, founded_by, born_in.
+- At most 8 facts. If the passage has no such fact, return {{"facts": []}}.
+
+Return JSON exactly in this shape:
+{{"facts": [{{"statement": "...", "relation": "...", "entities": ["...", "..."], "evidence": "..."}}]}}
+
+Document title: {title}
+Passage:
+{text}"""
+
+
 class ExtractionCache:
     """JSON-lines cache: one line per (model, prompt version, chunk text)."""
 
@@ -415,13 +439,28 @@ def prefetch_llm(chunks: List[Dict], generate: Callable[..., Dict], cache: Extra
 
 def extract_llm(chunk: Dict, gazetteer: Optional[Gazetteer], generate: Callable[..., Dict],
                 cache: Optional[ExtractionCache], model: str, entity_mode: str = "raw",
-                add_cooccurrence: bool = False, link_topic: bool = True) -> Tuple[List[Dict], Dict]:
+                add_cooccurrence: bool = False, link_topic: bool = True,
+                retry_fallback: bool = False) -> Tuple[List[Dict], Dict]:
     """LLM fact extraction for one chunk, with gazetteer fallback on failure.
 
     add_cooccurrence also keeps the chunk's gazetteer co-occurrence edges next
     to its fact edges, so the graph contains the gazetteer graph.
     """
     edges, stats = _extract_llm(chunk, gazetteer, generate, cache, model, entity_mode)
+    if retry_fallback and stats.get("fallback"):
+        r_edges, r_stats = _extract_llm(chunk, gazetteer, generate, cache, model, entity_mode,
+                                        prompt=LLM_RETRY_PROMPT,
+                                        key_model=f"{model}|{LLM_RETRY_PROMPT_VERSION}")
+        stats = {**stats, "retry_calls": r_stats.get("llm_calls", 0),
+                 "retry_cache_hits": r_stats.get("cache_hits", 0)}
+        for k in ("prompt_tokens", "completion_tokens", "llm_ms"):
+            stats[k] = stats.get(k, 0) + r_stats.get(k, 0)
+        if not r_stats.get("fallback"):
+            edges = r_edges
+            stats.update({k: v for k, v in r_stats.items()
+                          if k.startswith(("facts_", "dropped_", "entities_"))})
+            stats["fallback"] = 0
+            stats["retry_recovered"] = 1
     if add_cooccurrence and not stats.get("fallback"):
         co_edges, co = extract_cooccurrence(chunk, gazetteer, link_topic=link_topic)
         edges = edges + co_edges
@@ -430,9 +469,11 @@ def extract_llm(chunk: Dict, gazetteer: Optional[Gazetteer], generate: Callable[
 
 
 def _extract_llm(chunk: Dict, gazetteer: Optional[Gazetteer], generate: Callable[..., Dict],
-                 cache: Optional[ExtractionCache], model: str, entity_mode: str) -> Tuple[List[Dict], Dict]:
+                 cache: Optional[ExtractionCache], model: str, entity_mode: str,
+                 prompt: str = None, key_model: str = None) -> Tuple[List[Dict], Dict]:
+    prompt = prompt or LLM_PROMPT
     title = chunk.get("title") or ""
-    key = ExtractionCache.key(model, chunk.get("text", ""), title)
+    key = ExtractionCache.key(key_model or model, chunk.get("text", ""), title)
     stats = {"llm_calls": 0, "cache_hits": 0, "prompt_tokens": 0, "completion_tokens": 0,
              "llm_ms": 0.0, "fallback": 0, "error": None}
     cached = cache.get(key) if cache else None
@@ -441,7 +482,7 @@ def _extract_llm(chunk: Dict, gazetteer: Optional[Gazetteer], generate: Callable
         raw = cached.get("raw", "")
     else:
         try:
-            out = generate(LLM_PROMPT.format(title=title, text=chunk.get("text", "")),
+            out = generate(prompt.format(title=title, text=chunk.get("text", "")),
                            system=LLM_SYSTEM, json_mode=True, max_tokens=1024)
         except Exception as exc:  # network or model error: fall back, do not cache
             stats["fallback"] = 1

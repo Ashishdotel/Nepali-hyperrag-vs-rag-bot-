@@ -95,6 +95,10 @@ class Settings(BaseSettings):
     hypergraph_llm_entity_mode: str = Field(default="raw")
     # LLM extractor only: also keep each chunk's gazetteer co-occurrence edges.
     hypergraph_llm_add_cooccurrence: bool = Field(default=False)
+    # LLM extractor only: when a chunk's facts are unusable (invalid JSON, or no
+    # entity found in its evidence), ask once more with a stricter prompt before
+    # falling back to co-occurrence. Off by default (earlier indexes unchanged).
+    hypergraph_llm_retry_fallback: bool = Field(default=False)
 
     # --- Hybrid fusion ---
     hybrid_fusion: str = Field(default="rrf")        # "rrf" | "weighted"

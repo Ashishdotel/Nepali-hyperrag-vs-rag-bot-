@@ -199,3 +199,28 @@ def test_save_load_round_trip_and_remove_source(tmp_path):
     assert len(g2.hyperedges) == len(g.hyperedges) and g2.edge_vectors.shape[0] == len(g2.hyperedges)
     assert g2.remove_source("c.json") == len(g.hyperedges)
     assert g2.nodes == {} and g2.chunks == {}
+
+
+def test_llm_retry_recovers_unusable_chunk_and_is_cached_separately(tmp_path):
+    good = json.dumps({"facts": [{"statement": "हेटौंडा is the capital of बागमती प्रदेश", "relation": "capital_of",
+                                  "entities": ["बागमती प्रदेश", "हेटौंडा"],
+                                  "evidence": "बागमती प्रदेशको राजधानी हेटौंडा हो।"}]}, ensure_ascii=False)
+    gaz = ee.Gazetteer.from_chunks(CHUNKS)
+    gen = fake_llm(["not json", good])
+    g = HyperGraphService(graph_path=str(tmp_path / "g.json"))
+    s = g.add_document_chunks([CHUNKS[1]], replace=True, extractor="llm", generate_fn=gen, llm_model="m",
+                              gazetteer=gaz, cache_path=str(tmp_path / "c.jsonl"), llm_retry_fallback=True)
+    assert s["fallback"] == 0 and s["retry_recovered"] == 1 and len(gen.calls) == 2
+    assert "earlier answer could not be used" in gen.calls[1]
+    assert any(e["kind"] == "fact" for e in g.hyperedges)
+    # a rebuild reads both answers from the cache: no new calls
+    gen2 = fake_llm([])
+    g2 = HyperGraphService(graph_path=str(tmp_path / "g2.json"))
+    s2 = g2.add_document_chunks([CHUNKS[1]], replace=True, extractor="llm", generate_fn=gen2, llm_model="m",
+                                gazetteer=gaz, cache_path=str(tmp_path / "c.jsonl"), llm_retry_fallback=True)
+    assert not gen2.calls and s2["retry_recovered"] == 1
+    # off (the default): the same cache gives the old fallback, no retry
+    g3 = HyperGraphService(graph_path=str(tmp_path / "g3.json"))
+    s3 = g3.add_document_chunks([CHUNKS[1]], replace=True, extractor="llm", generate_fn=fake_llm([]),
+                                llm_model="m", gazetteer=gaz, cache_path=str(tmp_path / "c.jsonl"))
+    assert s3["fallback"] == 1 and "retry_recovered" not in s3
