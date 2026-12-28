@@ -1145,3 +1145,50 @@ Base: `lang-hard75-ne-test-20261221-050420`
 - Still no difference vs RAG (paired sign-flip permutation, Holm over two comparisons: p_Holm = 1.00 for both).
 - The judge remains lenient on wrong answers that are not refusals (see above), so the range for true accuracy
   becomes about 0.23-0.40; a human check of about 30 answers is still needed before quoting judge numbers.
+
+---
+
+# Power analysis: how many questions the comparisons would need (no new runs)
+
+- Tool: `python -m evaluation.power_analysis RUN ...` (normal approximation for a paired two-sided test at
+  alpha 0.05 / 2 comparisons, 80% power; the observed difference is used as the effect size). It reads the saved
+  runs only. "detectable diff now" is the smallest difference the current sample would detect with 80% power.
+- Sanity check: single-hop test HyperRAG vs RAG MRR (-0.040, reported as significant) has power 0.91 here.
+- Reading: on the 75 hard questions the observed differences (0.01-0.05) are far below what 75 questions can
+  detect (about 0.10-0.17). Detecting the observed Hybrid vs RAG recall@5 gain (+0.049) would need about 295
+  questions, and the HyperRAG vs RAG MRR gain (+0.050) about 356. So "no significant difference" on the hard set
+  means "no large difference (>= ~0.1)", not "no difference". State this in the limitations.
+
+Run `hardv2ver75-ent-test-test-20261219-230714`
+
+| Metric | Comparison | n | diff | SD of diff | power now | n for target power | detectable diff now |
+|---|---|---|---|---|---|---|---|
+| recall@5 | hyperrag vs rag | 75 | -0.013 | 0.322 | 0.03 | 5530 | 0.114 |
+| recall@5 | hybrid vs rag | 75 | +0.049 | 0.272 | 0.25 | 295 | 0.097 |
+| all_gold@5 | hyperrag vs rag | 75 | -0.040 | 0.478 | 0.07 | 1356 | 0.170 |
+| all_gold@5 | hybrid vs rag | 75 | +0.027 | 0.402 | 0.05 | 2158 | 0.143 |
+| mrr | hyperrag vs rag | 75 | +0.050 | 0.306 | 0.20 | 356 | 0.109 |
+| mrr | hybrid vs rag | 75 | +0.023 | 0.333 | 0.05 | 1939 | 0.119 |
+
+Run `tuned-bge-m3-mh-test-test-20261218-235551`
+
+| Metric | Comparison | n | diff | SD of diff | power now | n for target power | detectable diff now |
+|---|---|---|---|---|---|---|---|
+| recall@5 | hyperrag vs rag | 47 | -0.011 | 0.285 | 0.03 | 6838 | 0.128 |
+| recall@5 | hybrid vs rag | 47 | +0.000 | 0.209 | 0.02 | never (diff = 0) | 0.094 |
+| all_gold@5 | hyperrag vs rag | 47 | +0.000 | 0.552 | 0.02 | never (diff = 0) | 0.248 |
+| all_gold@5 | hybrid vs rag | 47 | +0.000 | 0.417 | 0.02 | never (diff = 0) | 0.188 |
+| mrr | hyperrag vs rag | 47 | +0.011 | 0.221 | 0.03 | 4099 | 0.099 |
+| mrr | hybrid vs rag | 47 | +0.004 | 0.189 | 0.03 | 18705 | 0.085 |
+
+Run `tuned-bge-m3-sh-test-test-20261218-235603`
+
+| Metric | Comparison | n | diff | SD of diff | power now | n for target power | detectable diff now |
+|---|---|---|---|---|---|---|---|
+| recall@5 | hyperrag vs rag | 200 | +0.000 | 0.100 | 0.02 | never (diff = 0) | 0.022 |
+| recall@5 | hybrid vs rag | 200 | +0.000 | 0.000 | 0.00 | never (diff = 0) | 0.000 |
+| all_gold@5 | hyperrag vs rag | 200 | +0.000 | 0.100 | 0.02 | never (diff = 0) | 0.022 |
+| all_gold@5 | hybrid vs rag | 200 | +0.000 | 0.000 | 0.00 | never (diff = 0) | 0.000 |
+| mrr | hyperrag vs rag | 200 | -0.040 | 0.157 | 0.91 | 151 | 0.034 |
+| mrr | hybrid vs rag | 200 | -0.024 | 0.123 | 0.68 | 257 | 0.027 |
+
