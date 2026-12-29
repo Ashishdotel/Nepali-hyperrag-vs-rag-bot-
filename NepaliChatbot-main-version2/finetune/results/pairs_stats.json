@@ -1,0 +1,36 @@
+{
+  "sources": {
+    "aya_nepali": {
+      "rows": 4002,
+      "licence": "apache-2.0"
+    },
+    "iwasbinod_qa": {
+      "rows": 5000,
+      "answerable": 3357,
+      "licence": "mit"
+    },
+    "opus100_en_ne": {
+      "rows": 406381,
+      "after_quality_filter": 98754,
+      "licence": "unknown (OPUS-100 card)"
+    }
+  },
+  "removed": {
+    "aya:question_overlap": 58,
+    "aya:corpus_overlap": 14,
+    "iwasbinod:question_overlap": 221,
+    "opus:leak": 4
+  },
+  "eval_questions_protected": 2891,
+  "pairs": {
+    "qa": 6991,
+    "parallel": 11496,
+    "train": 17563,
+    "val": 924
+  },
+  "by_source": {
+    "aya": 3855,
+    "iwasbinod": 3136,
+    "opus": 11496
+  }
+}

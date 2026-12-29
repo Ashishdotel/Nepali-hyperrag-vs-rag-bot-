@@ -1,0 +1,39 @@
+Detected kernel version 5.4.0, which is below the recommended minimum of 5.5.0; this can cause the process to hang. It is recommended to upgrade the kernel to the minimum version or higher.
+  0%|          | 0/12 [00:00<?, ?it/s]  8%|▊         | 1/12 [00:01<00:21,  1.92s/it] 17%|█▋        | 2/12 [00:02<00:10,  1.06s/it] 25%|██▌       | 3/12 [00:02<00:07,  1.25it/s] 33%|███▎      | 4/12 [00:03<00:05,  1.46it/s] 42%|████▏     | 5/12 [00:03<00:04,  1.71it/s] 50%|█████     | 6/12 [00:04<00:03,  1.85it/s] 58%|█████▊    | 7/12 [00:04<00:02,  2.09it/s] 67%|██████▋   | 8/12 [00:05<00:02,  1.91it/s] 75%|███████▌  | 9/12 [00:05<00:01,  2.07it/s] 83%|████████▎ | 10/12 [00:06<00:00,  2.06it/s] 92%|█████████▏| 11/12 [00:06<00:00,  2.24it/s]100%|██████████| 12/12 [00:06<00:00,  2.21it/s]                                               100%|██████████| 12/12 [00:06<00:00,  2.21it/s]100%|██████████| 12/12 [00:06<00:00,  1.73it/s]
+{'train_runtime': 6.9342, 'train_samples_per_second': 28.843, 'train_steps_per_second': 1.731, 'train_loss': 0.1726707617441813, 'epoch': 1.0}
+Computing widget examples:   0%|          | 0/1 [00:00<?, ?example/s]                                                                     {
+  "base": "BAAI/bge-m3",
+  "train_pairs": 200,
+  "val_pairs": 20,
+  "epochs": 1,
+  "lr": 1e-05,
+  "batch": 16,
+  "max_seq_length": 256,
+  "seed": 42,
+  "loss": "MultipleNegativesRankingLoss",
+  "batch_sampler": "NO_DUPLICATES",
+  "fp16": true,
+  "optim": "adamw_bnb_8bit",
+  "grad_checkpointing": true,
+  "peak_gpu_mem_gb": 6.31,
+  "gpu": "NVIDIA GeForce RTX 2080 Ti",
+  "train_seconds": 11.3,
+  "val_before": {
+    "val_cosine_accuracy@1": 1.0,
+    "val_cosine_accuracy@5": 1.0,
+    "val_cosine_precision@5": 0.2,
+    "val_cosine_recall@5": 1.0,
+    "val_cosine_ndcg@10": 1.0,
+    "val_cosine_mrr@10": 1.0,
+    "val_cosine_map@10": 1.0
+  },
+  "val_after": {
+    "val_cosine_accuracy@1": 1.0,
+    "val_cosine_accuracy@5": 1.0,
+    "val_cosine_precision@5": 0.2,
+    "val_cosine_recall@5": 1.0,
+    "val_cosine_ndcg@10": 1.0,
+    "val_cosine_mrr@10": 1.0,
+    "val_cosine_map@10": 1.0
+  }
+}

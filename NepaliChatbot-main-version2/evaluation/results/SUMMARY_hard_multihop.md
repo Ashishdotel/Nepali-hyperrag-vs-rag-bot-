@@ -1369,3 +1369,33 @@ Run `tuned-bge-m3-sh-test-test-20261218-235603`
 - Reading: recovering facts for the failed chunks makes the graph denser but does not change retrieval. Those chunks
   were already reachable through co-occurrence edges and the vector side, so extraction failures are not what limits
   HyperRAG here. The base fact index stays the reported one; this is a recorded null result.
+
+## Fine-tuning bge-m3 on public data, a negative result (stopped at dev)
+
+- Goal: check whether fine-tuning the embedding model on public Nepali data helps all three systems. The thesis corpus
+  and the evaluation questions were not used for training.
+- Data (`finetune/results/pairs_stats.json`): 6,991 QA pairs (Aya Nepali 3,855, Apache-2.0; iwasbinod Nepali QA 3,136,
+  MIT) and 11,496 OPUS-100 en–ne parallel pairs (licence not stated on its card). 297 pairs were removed because they
+  overlapped an evaluation question or the corpus (2,891 evaluation questions protected). Split: 17,563 train / 924 val.
+- Training (`finetune/results/training_info.json`): MultipleNegativesRankingLoss, 1 epoch, lr 1e-5, batch 16,
+  max_seq 256, fp16, 8-bit AdamW, gradient checkpointing, seed 42. One RTX 2080 Ti, 474 s, peak 6.3 GB.
+- On the held-out training pairs the model improved: MRR@10 0.871 → 0.930, accuracy@1 0.818 → 0.890.
+- Dev check on this project's data, both models through the same sentence-transformers path, same chunks, gazetteer graph
+  and frozen systems (`tune-bge-m3-20261218-235238`); paired tests with Holm (`finetune/results/dev_compare.md`):
+
+| Dev set | System | R@3 base → FT | MRR base → FT |
+|---|---|---|---|
+| Two-hop (54) | RAG | 0.824 → 0.741 (p_Holm 0.044) | 0.991 → 0.937 (n.s.) |
+| Two-hop (54) | HyperRAG | 0.824 → 0.750 (n.s.) | 0.991 → 0.948 (n.s.) |
+| Two-hop (54) | Hybrid | 0.824 → 0.713 (p_Holm 0.001) | 0.972 → 0.923 (n.s.) |
+| Single-hop (200) | RAG | 0.990 → 0.865 (p_Holm < 0.001) | 0.976 → 0.816 (p_Holm < 0.001) |
+| Single-hop (200) | HyperRAG | 0.970 → 0.785 (p_Holm < 0.001) | 0.924 → 0.699 (p_Holm < 0.001) |
+| Single-hop (200) | Hybrid | 0.980 → 0.795 (p_Holm < 0.001) | 0.926 → 0.646 (p_Holm < 0.001) |
+
+- Every system got worse on every dev metric. Because the model failed on dev, it was not run on the test sets: the test
+  sets stay untouched, and the original bge-m3 remains the embedding model for all reported results.
+- Reading: the model learned the public pairs (short QA answers and translated sentences) but lost some of the general
+  retrieval ability that the corpus' longer encyclopedia passages need. Possible causes, not tested here: the domain
+  and length mismatch (training passages capped at 256 tokens), and the 60% share of translation pairs, which reward
+  matching a sentence to its translation rather than a question to its passage. In-domain pairs would likely be needed,
+  but building them from the corpus would risk overlap with the evaluation set.
