@@ -1,0 +1,36 @@
+{
+  "base": "BAAI/bge-m3",
+  "train_pairs": 6633,
+  "val_pairs": 358,
+  "epochs": 1.0,
+  "lr": 5e-06,
+  "batch": 16,
+  "max_seq_length": 256,
+  "seed": 42,
+  "loss": "MultipleNegativesRankingLoss",
+  "batch_sampler": "NO_DUPLICATES",
+  "fp16": true,
+  "optim": "adamw_bnb_8bit",
+  "grad_checkpointing": true,
+  "peak_gpu_mem_gb": 6.34,
+  "gpu": "NVIDIA GeForce RTX 2080 Ti",
+  "train_seconds": 214.2,
+  "val_before": {
+    "val_cosine_accuracy@1": 0.8939,
+    "val_cosine_accuracy@5": 0.9581,
+    "val_cosine_precision@5": 0.1916,
+    "val_cosine_recall@5": 0.9581,
+    "val_cosine_ndcg@10": 0.9325,
+    "val_cosine_mrr@10": 0.9221,
+    "val_cosine_map@10": 0.9221
+  },
+  "val_after": {
+    "val_cosine_accuracy@1": 0.8994,
+    "val_cosine_accuracy@5": 0.986,
+    "val_cosine_precision@5": 0.1972,
+    "val_cosine_recall@5": 0.986,
+    "val_cosine_ndcg@10": 0.9545,
+    "val_cosine_mrr@10": 0.9403,
+    "val_cosine_map@10": 0.9403
+  }
+}

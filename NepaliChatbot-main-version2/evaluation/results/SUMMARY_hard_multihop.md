@@ -1399,3 +1399,26 @@ Run `tuned-bge-m3-sh-test-test-20261218-235603`
   and length mismatch (training passages capped at 256 tokens), and the 60% share of translation pairs, which reward
   matching a sentence to its translation rather than a question to its passage. In-domain pairs would likely be needed,
   but building them from the corpus would risk overlap with the evaluation set.
+
+### Second, gentler attempt: QA pairs only, lower learning rate (also negative)
+
+- Same leakage-filtered data without the OPUS translation pairs: 6,633 train / 358 val QA pairs (Aya + iwasbinod).
+  lr 5e-6 (half), 1 epoch, all other settings unchanged (`finetune/run_qa.sh`, `finetune/results/training_info_qa.json`).
+  One RTX 2080 Ti, 214 s.
+- Held-out QA pairs: MRR@10 0.922 → 0.940.
+- Dev, same frozen systems and pipeline (`finetune/results/dev_compare_qa.md`):
+
+| Dev set | System | R@3 base → FT-QA | MRR base → FT-QA |
+|---|---|---|---|
+| Two-hop (54) | RAG | 0.824 → 0.796 (n.s.) | 0.991 → 0.963 (n.s.) |
+| Two-hop (54) | HyperRAG | 0.824 → 0.778 (n.s.) | 0.991 → 0.981 (n.s.) |
+| Two-hop (54) | Hybrid | 0.824 → 0.796 (n.s.) | 0.972 → 0.944 (n.s.) |
+| Single-hop (200) | RAG | 0.990 → 0.965 (n.s.) | 0.976 → 0.926 (p_Holm < 0.001) |
+| Single-hop (200) | HyperRAG | 0.970 → 0.890 (p_Holm < 0.001) | 0.924 → 0.809 (p_Holm < 0.001) |
+| Single-hop (200) | Hybrid | 0.980 → 0.890 (p_Holm < 0.001) | 0.926 → 0.774 (p_Holm < 0.001) |
+
+- The harm is about half that of the first attempt, and the two-hop drops are no longer significant, but no system
+  improved on any dev metric. Because it is still below the original model on dev, it was not run on the test sets.
+- Conclusion for fine-tuning: with public Nepali data, both attempts made the embedding model worse for this
+  corpus. Removing the translation pairs and lowering the learning rate reduced the harm but did not remove it.
+  The original bge-m3 stays the reported model. These two runs are the only fine-tuning configurations tried.
