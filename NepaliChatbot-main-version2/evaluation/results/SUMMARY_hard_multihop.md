@@ -1422,3 +1422,45 @@ Run `tuned-bge-m3-sh-test-test-20261218-235603`
 - Conclusion for fine-tuning: with public Nepali data, both attempts made the embedding model worse for this
   corpus. Removing the translation pairs and lowering the learning rate reduced the harm but did not remove it.
   The original bge-m3 stays the reported model. These two runs are the only fine-tuning configurations tried.
+
+## Answer quality of the final systems (hard 3-doc test, 75 questions, school GPU)
+
+- Question: does the better retrieval of the final systems (`combo-final-bge-m3`: HyperRAG + English linking,
+  Hybrid + linking + lexical reranker, RAG unchanged) also give better answers? Both the OLD frozen systems
+  (`tune-bge-m3-20261218-235238`) and the FINAL systems were run once, in one identical setup, so old → final is a
+  clean before/after. Run folders, logs and scripts: `evaluation/results/gpugen/`.
+- Setup (`gpugen/run_gen.sh`, `gpugen/run.log`): one RTX 2080 Ti (GPU 0) on the school server. Generator gemma3:12b,
+  temperature 0, seed 42, prompt answer-ne-v1. Judge llama3.1:latest, then the refusal rule. Model files are
+  byte-identical to the PC's (manifest sha256: gemma3:12b f4031aab637d…, llama3.1 46e0c10c039e…, bge-m3 same weights).
+- Two departures from the PC setup, both forced by the server:
+  - Ollama 0.17.5 instead of 0.40.26: 0.40.26 needs NVIDIA driver 550 or newer for CUDA, and the server has 535.
+    It fell back to Vulkan and the first embedding call hung (two attempts, `run-attempt*` logs on the server).
+  - Embeddings on the CPU: bge-m3 on this GPU returned NaN for some inputs, so the index and the query embeddings
+    used an alias of the same weights with `num_gpu 0` (`gpugen/Modelfile.bge-m3-cpu`). The rebuilt index has
+    version 110bf60b63b8 (PC 4c19be7031ee); its retrieval scores on this test are identical to the PC runs.
+- Old → final, same system, paired bootstrap and permutation, Holm over the three systems (`gpugen/answer_compare_old_final.md`):
+
+| System | answer_correct | token_f1 | judge_correct | judge_faithful | judge_relevant |
+|---|---|---|---|---|---|
+| RAG (unchanged) | 0.253 → 0.253 | 0.338 → 0.338 | 0.373 → 0.373 | 0.573 → 0.573 | 0.920 → 0.920 |
+| HyperRAG | 0.213 → 0.213 | 0.287 → 0.283 | 0.360 → 0.360 | 0.627 → 0.627 | 0.880 → 0.880 |
+| Hybrid | 0.240 → 0.280 | 0.299 → 0.346 | 0.440 → 0.427 | 0.693 → 0.653 | 0.893 → 0.947 |
+
+  - No old → final difference is significant (all p_Holm ≥ 0.58).
+  - RAG gave identical answers in both runs, a useful check that generation is deterministic in this setup.
+  - Final HyperRAG retrieves the same passages as before on these Nepali questions (the English linking matters only
+    for English/mixed questions), so its answers barely change.
+  - Final Hybrid: R@3 0.529 → 0.551. Automatic answer metrics rose (answer_correct +0.040, token_f1 +0.047, refusals
+    22 → 18), but the judge's correctness and faithfulness moved slightly the other way. The answer-level effect is
+    within noise.
+- Inside the final run, against RAG (Holm over the two comparisons): Hybrid answer_correct 0.280 vs 0.253, judge_correct
+  0.427 vs 0.373, judge_faithful 0.653 vs 0.573; HyperRAG answer_correct 0.213, judge_correct 0.360. Nothing is
+  significant (all p_Holm ≥ 0.53).
+- Same old systems, PC (CPU, Ollama 0.40.26) vs GPU (Ollama 0.17.5) (`gpugen/answer_compare_pc_vs_gpu_old.md`): no
+  significant difference (all p_Holm ≥ 0.19). judge_correct 0.400/0.360/0.400 on the PC and 0.373/0.360/0.440 here,
+  so the setup change moves single systems by up to about 0.04–0.07. Differences of that size between systems should
+  not be read as real.
+- Reading: on the hard 3-doc questions, about a quarter of answers contain the gold answer whatever the system, and the
+  retrieval gains of the final Hybrid do not carry over to a measurable gain in answers with 75 questions. The
+  bottleneck is the generator's ability to combine three documents, not only retrieval. Consistent with the power
+  analysis (detectable difference about 0.10–0.17 at n = 75), this test cannot separate the systems on answer quality.

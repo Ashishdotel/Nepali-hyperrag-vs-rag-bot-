@@ -1,0 +1,13 @@
+[2026-12-29 18:15:57] GPU 0; {"version":"0.17.5"}
+NAME                 ID              SIZE      MODIFIED       
+bge-m3-cpu:latest    b5ebf672121b    1.2 GB    2 minutes ago     
+llama3.1:latest      46e0c10c039e    4.9 GB    20 minutes ago    
+gemma3:12b           f4031aab637d    8.1 GB    11 days ago       
+bge-m3:latest        790764642607    1.2 GB    11 days ago       
+[2026-12-29 18:30:57] index bge-m3 version 110bf60b63b8 (PC: 4c19be7031ee)
+[2026-12-29 18:30:57] generation old
+[2026-12-29 18:38:04] judge old
+[2026-12-29 18:45:09] generation final
+[2026-12-29 18:50:30] judge final
+[2026-12-29 18:57:39] RUN DONE
+[2026-12-29 18:57:39] ollama stopped
