@@ -1464,3 +1464,42 @@ Run `tuned-bge-m3-sh-test-test-20261218-235603`
   retrieval gains of the final Hybrid do not carry over to a measurable gain in answers with 75 questions. The
   bottleneck is the generator's ability to combine three documents, not only retrieval. Consistent with the power
   analysis (detectable difference about 0.10–0.17 at n = 75), this test cannot separate the systems on answer quality.
+
+### Answer quality of the final systems on the single-hop and two-hop tests
+
+- Same school-GPU setup as above (`gpugen/run_gen2.sh`, `gpugen/run2.log`): final systems only, single-hop test
+  (200, `--limit 200`) and two-hop test (47), answers, llama3.1 judge, refusal rule. Run once.
+- Means (`summary_overall.csv` of the `-refusalrule` folders):
+
+| Set (n) | System | R@3 | answer_correct | token_f1 | judge_correct | judge_faithful |
+|---|---|---|---|---|---|---|
+| Single-hop (200) | RAG | 0.985 | 0.815 | 0.866 | 0.900 | 0.975 |
+| Single-hop (200) | HyperRAG | 0.980 | 0.830 | 0.878 | 0.900 | 0.965 |
+| Single-hop (200) | Hybrid | 0.985 | 0.835 | 0.878 | 0.915 | 0.960 |
+| Two-hop (47) | RAG | 0.808 | 0.362 | 0.450 | 0.596 | 0.851 |
+| Two-hop (47) | HyperRAG | 0.755 | 0.340 | 0.447 | 0.638 | 0.915 |
+| Two-hop (47) | Hybrid | 0.851 | 0.404 | 0.505 | 0.638 | 0.936 |
+| Hard 3-doc (75) | RAG | 0.489 | 0.253 | 0.338 | 0.373 | 0.573 |
+| Hard 3-doc (75) | HyperRAG | 0.502 | 0.213 | 0.283 | 0.360 | 0.627 |
+| Hard 3-doc (75) | Hybrid | 0.551 | 0.280 | 0.346 | 0.427 | 0.653 |
+
+- Against RAG within each run (paired, Holm over the two comparisons; `gpugen/answer_vs_rag_final_{sh,mh}.md`):
+  nothing is significant on either set (all p_Holm ≥ 0.24). Hybrid is at or above RAG on answer_correct,
+  token_f1 and judge_correct on all three sets.
+- Reading: answer quality falls steeply with the number of documents a question needs: judge_correct about 0.90
+  (single-hop), 0.60–0.64 (two-hop), 0.36–0.43 (hard 3-doc). On single-hop, retrieval is near perfect and about 9 in
+  10 answers are judged correct. The strict automatic check (gold answer contained in the answer) is lower than the
+  judge on two-hop (0.34–0.40 vs 0.60–0.64): many two-hop answers are right in meaning but worded differently.
+
+### Hand-check of the judge (50 answers, the author)
+
+- The author marked 50 randomly sampled answers (seed 42, over the three systems) of the final hard 3-doc run blind
+  (system and judge score hidden), judging whether each answer matches the gold answer in meaning
+  (`evaluation.handcheck`; marks in `gpugen/handcheck_hard75_marks.csv`, question text left out).
+- Author vs llama3.1 judge_correct: 50/50 agree (Cohen's kappa 1.00). Author vs the automatic answer_correct: 47/50
+  (kappa 0.86). In all 3 differences the automatic check was too strict on a correct answer: a space ("आदिकवि" vs
+  "आदि कवि"), a missing unit ("२०२७" vs "२०२७ साल"), and a comma instead of "र".
+- Author's correct rate on the sample: 0.36 (RAG 0.30 of 20, HyperRAG 0.44 of 18, Hybrid 0.33 of 12).
+- Reading: on these short, mostly name-or-date answers, the judge's correctness decision matches a human reader, and
+  the automatic check slightly underestimates accuracy. Limits: 50 answers from one test set; only the correctness
+  decision was checked, not faithfulness or relevance.
