@@ -1344,3 +1344,28 @@ Run `tuned-bge-m3-sh-test-test-20261218-235603`
   read from the chatbot store's own chunk metadata (2,308 aliases). Experiment defaults are unchanged.
   Smoke check with a throwaway database (not a measurement): "What is the capital of Gandaki Province?"
   HyperRAG and Hybrid retrieved the Gandaki Province article and answered Pokhara; RAG did not retrieve it.
+
+## Retrying failed LLM extraction (fact index), a null result
+
+- Problem: in the LLM fact index (`bge-m3-llm-norm-cooc`), 220 of 2,445 chunks gave no usable fact, so they kept
+  co-occurrence edges only. Of these, 191 had no entity that matched the gazetteer, 20 returned invalid JSON, 7 returned
+  no facts, and 2 had evidence that was not found in the chunk.
+- Change: `--llm-retry-fallback` (prompt `retry-v1`) asks the same model (gemma3:12b) a second time, only for those
+  chunks, with a stricter prompt: copy names exactly as written in the evidence, in Devanagari, no English and no
+  pronouns. The retry has its own cache key, so the first-pass cache and every older index are unchanged.
+- Index `bge-m3-llm-norm-cooc-retry` (version f732c376f07c), built in `data/eval_store_repro` next to the rebuilt
+  base fact index (453b005dea53), so both use the same embeddings.
+  - Retry calls 213, recovered 175. Fallback chunks fell from 220 to 45.
+  - Fact edges rose from 9,448 to 10,083 (+635), and hyperedges from 19,197 to 19,832. Nodes stayed at 2,386.
+  - The retries took about 6.7 h on the CPU (gemma3:12b had no GPU memory on this PC).
+- Systems: the frozen fact-index systems (`tune-bge-m3-llm-norm-cooc-20261218-235520`), unchanged; only the index
+  differs (`retry-bge-m3-llm-norm-cooc/systems.json`).
+- Dev (two-hop 54, single-hop 200): every metric for all three systems is identical to the base index. The retrieved
+  passages changed for 4 two-hop and 11–13 single-hop questions, but none of the scores changed.
+- Test, once, against the rebuilt base runs `repro-bge-m3-llm-norm-cooc-*-test` (paired bootstrap and permutation, Holm):
+  - Single-hop and two-hop: identical, except HyperRAG single-hop MRR 0.942 → 0.945 (n.s.).
+  - Hard 3-doc: HyperRAG R@5 0.618 → 0.613 and MRR 0.876 → 0.872 (both n.s.); RAG and Hybrid identical.
+  - Nothing is significant (all p_Holm = 1.000). Full tables: `retry-bge-m3-llm-norm-cooc/compare_test.md`.
+- Reading: recovering facts for the failed chunks makes the graph denser but does not change retrieval. Those chunks
+  were already reachable through co-occurrence edges and the vector side, so extraction failures are not what limits
+  HyperRAG here. The base fact index stays the reported one; this is a recorded null result.
