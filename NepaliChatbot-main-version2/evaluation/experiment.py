@@ -14,10 +14,25 @@ A "system" is a small dict, for example
 
 Each (question, system) pair produces one record, also when it fails: the
 error is stored with status "error", nothing is skipped silently.
+
+Iterative retrieval (off unless a system has an "iterative" entry):
+    {"name": "hybrid-iter", "retriever": "hybrid", ..., "iterative":
+     {"read": "llm", "keep": 3, "query": "next"}}
+Round 1 is the system's normal retrieval. A reader then looks at the top
+passages and names what is still missing (the bridge): "llm" asks the same
+generator model (same temperature and seed) for a short follow-up query;
+"entities" uses graph entities named in the passages but not in the
+question, skipping hubs. Round 2 retrieves for that query with the same
+retriever. The prompt still gets the same passage budget: the first "keep"
+passages of round 1, then new passages of round 2, then the rest of round 1.
+"query": "next" searches the follow-up alone, "question+next" appends it to
+the question. Because the budget does not change, iterative and plain runs
+are compared at the same context size.
 """
 
 import json
 import os
+import re
 import platform
 import subprocess
 import time
@@ -111,9 +126,99 @@ def retrieve(system: Dict, question: str, store_dir: str, query_vector, graph, d
     raise ValueError(f"unknown retriever {r}")
 
 
+READ_PROMPT = """A search system is answering a Nepali question that needs several documents.
+
+Question: {question}
+
+Passages found so far:
+{passages}
+
+Which person, place, thing or event must still be looked up to answer the question?
+Reply with JSON only: {{"next_query": "<a short Nepali search query for it>"}}"""
+
+ITERATIVE_DEFAULTS = {"read": "llm", "keep": 3, "query": "next", "read_passages": 3,
+                      "max_entities": 3, "max_degree": 50}
+
+
+def budget_of(system: Dict) -> int:
+    return system.get("passages") or system.get("k") or 5
+
+
+def follow_up_query(question: str, passages: List[Dict], cfg: Dict, graph=None,
+                    reader: Optional[Callable[..., Dict]] = None) -> Dict:
+    """Read round-1 passages and return {"next_query", ...} for round 2."""
+    top = passages[: cfg["read_passages"]]
+    if cfg["read"] == "llm":
+        if reader is None:
+            from backend import llm
+            reader = llm.generate
+        prompt = READ_PROMPT.format(question=question, passages=prompts.format_passages(top))
+        t0 = time.perf_counter()
+        out = reader(prompt, json_mode=True, max_tokens=64)
+        try:
+            nq = str(json.loads(out.get("text") or "{}").get("next_query", ""))
+        except json.JSONDecodeError:
+            nq = ""
+        return {"next_query": re.sub(r"\s+", " ", nq).strip(),
+                "reader_ms": round((time.perf_counter() - t0) * 1000, 1)}
+    if cfg["read"] == "entities":
+        if graph is None or not graph.nodes:
+            return {"next_query": "", "entities": []}
+        in_question = set(graph.query_entities(question))
+        index = graph._index()
+        picked = []
+        for p in top:
+            for e in graph.query_entities(p.get("text", "")):
+                if e in in_question or e in picked or len(index.get(e, [])) > cfg["max_degree"]:
+                    continue
+                picked.append(e)
+        picked = picked[: cfg["max_entities"]]
+        labels = [graph.nodes[e].get("label", e) for e in picked]
+        return {"next_query": " ".join(labels), "entities": labels}
+    raise ValueError(f"unknown iterative reader '{cfg['read']}'")
+
+
+def merge_rounds(first: List[Dict], second: List[Dict], budget: int, keep: int) -> List[Dict]:
+    """Top `keep` of round 1, then new passages of round 2, then the rest of round 1."""
+    out, seen = [], set()
+    for p, rnd in [(p, 1) for p in first[:keep]] + [(p, 2) for p in second] + [(p, 1) for p in first[keep:]]:
+        if len(out) >= budget:
+            break
+        key = hr.passage_key(p)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(dict(p, rank=len(out) + 1, round=rnd))
+    return out
+
+
+def retrieve_iterative(system: Dict, question: str, store_dir: str, query_vector, graph,
+                       embed: Callable, reader: Optional[Callable[..., Dict]] = None):
+    """Two-round retrieval for a system with an "iterative" entry; returns (passages, info)."""
+    cfg = dict(ITERATIVE_DEFAULTS, **system["iterative"])
+    base = {k: v for k, v in system.items() if k != "iterative"}
+    first = retrieve(base, question, store_dir, query_vector, graph)
+    info = follow_up_query(question, first, cfg, graph, reader)
+    info.update({"read": cfg["read"], "query_mode": cfg["query"], "keep": cfg["keep"]})
+    if not info["next_query"]:
+        info["new_passages"] = 0
+        return first, info
+    q2 = info["next_query"] if cfg["query"] == "next" else f"{question} {info['next_query']}"
+    second = retrieve(base, q2, store_dir, embed([q2])[0], graph)
+    passages = merge_rounds(first, second, budget_of(system), cfg["keep"])
+    info["new_passages"] = sum(1 for p in passages if p.get("round") == 2)
+    return passages, info
+
+
+def with_iterative(systems: List[Dict], read: str = "llm", keep: int = 3, query: str = "next") -> List[Dict]:
+    """Copies of the systems with iterative retrieval on (names get an -iter suffix)."""
+    return [dict(s, name=f"{s['name']}-iter", iterative={"read": read, "keep": keep, "query": query})
+            for s in systems]
+
+
 def _passage_summary(p: Dict) -> Dict:
     keep = ("rank", "doc_id", "title", "chunk_key", "score", "found_by", "vector_rank", "graph_rank",
-            "expanded", "hop", "via")
+            "expanded", "hop", "via", "round")
     out = {k: p.get(k) for k in keep if p.get(k) is not None}
     if p.get("facts"):
         out["facts"] = [{"kind": f.get("kind"), "relation": f.get("relation"), "text": f.get("text"),
@@ -122,7 +227,8 @@ def _passage_summary(p: Dict) -> Dict:
 
 
 def evaluate_question(q: Dict, systems: List[Dict], store_dir: str, graph,
-                      generate: Optional[Callable[..., Dict]], embed: Callable, diagnostics: bool = True) -> List[Dict]:
+                      generate: Optional[Callable[..., Dict]], embed: Callable, diagnostics: bool = True,
+                      reader: Optional[Callable[..., Dict]] = None) -> List[Dict]:
     """All systems on one question; returns one record per system."""
     records = []
     t0 = time.perf_counter()
@@ -150,7 +256,11 @@ def evaluate_question(q: Dict, systems: List[Dict], store_dir: str, graph,
             if embed_error:
                 raise RuntimeError(f"query embedding failed: {embed_error}")
             t1 = time.perf_counter()
-            passages = retrieve(system, q["question"], store_dir, qvec, graph)
+            if system.get("iterative"):
+                passages, rec["iterative"] = retrieve_iterative(system, q["question"], store_dir, qvec,
+                                                                graph, embed, reader)
+            else:
+                passages = retrieve(system, q["question"], store_dir, qvec, graph)
             retrieval_ms = (time.perf_counter() - t1) * 1000 + embed_ms
             doc_ids = [p.get("doc_id") for p in passages]
             texts = [p.get("text", "") for p in passages]
@@ -167,7 +277,8 @@ def evaluate_question(q: Dict, systems: List[Dict], store_dir: str, graph,
                 "metrics": {"automatic": M.retrieval_metrics(doc_ids, texts, q, KS)},
             })
             if diagnostics and gold_docs:
-                deep = retrieve(system, q["question"], store_dir, qvec, graph, deep=True)
+                plain = {k: v for k, v in system.items() if k != "iterative"}
+                deep = retrieve(plain, q["question"], store_dir, qvec, graph, deep=True)
                 deep_ids = [p.get("doc_id") for p in deep]
                 rec["diagnostics"] = {
                     "deep_gold_rank": next((i for i, d in enumerate(deep_ids, 1) if d in gold_docs), None),

@@ -75,6 +75,10 @@ def main(argv=None) -> int:
     p.add_argument("--budget", type=int, default=5, help="passages in the prompt for every system")
     p.add_argument("--ablation", choices=["expansion", "hops", "expand-limit", "seeds", "fusion", "rerank", "topk"])
     p.add_argument("--systems-config", help="systems.json from evaluation.tune_dev (settings chosen on dev)")
+    p.add_argument("--iterative", choices=["llm", "entities"],
+                   help="add two-round (iterative) retrieval to every system; off by default")
+    p.add_argument("--iterative-keep", type=int, default=3, help="round-1 passages kept before round-2 ones")
+    p.add_argument("--iterative-query", choices=["next", "question+next"], default="next")
     p.add_argument("--no-generate", action="store_true", help="retrieval metrics only, no LLM calls")
     p.add_argument("--no-diagnostics", action="store_true")
     p.add_argument("--name", help="run folder name prefix")
@@ -131,6 +135,9 @@ def main(argv=None) -> int:
     else:
         systems = (experiment.ablation_systems(a.ablation, a.budget) if a.ablation
                    else experiment.main_systems(a.budget))
+
+    if a.iterative:
+        systems = experiment.with_iterative(systems, a.iterative, keep=a.iterative_keep, query=a.iterative_query)
 
     if any(s.get("xling") for s in systems):  # English titles for cross-lingual linking
         n_alias = graph.set_english_titles(load_json(a.corpus)["documents"])
