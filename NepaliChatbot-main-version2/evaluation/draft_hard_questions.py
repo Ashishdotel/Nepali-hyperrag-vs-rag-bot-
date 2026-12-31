@@ -240,9 +240,9 @@ def draft_one(ch: dict, by_id: dict, generate, model: str, retry: bool = True) -
     return rec
 
 
-def to_question(rec: dict, n: int, by_id: dict) -> dict:
+def to_question(rec: dict, n: int, by_id: dict, tag: str = "3") -> dict:
     return {
-        "question_id": f"mh-hard3-{n:03d}",
+        "question_id": f"mh-hard{tag}-{n:03d}",
         "question": rec["question"],
         "expected_answer": rec["answer"],
         "answer_aliases": [],
@@ -263,17 +263,17 @@ def to_question(rec: dict, n: int, by_id: dict) -> dict:
     }
 
 
-def finalize(out_dir: str, by_id: dict) -> dict:
+def finalize(out_dir: str, by_id: dict, tag: str = "3", note: str = "") -> dict:
     """Write the draft dataset, the review sheet and a summary from drafts_raw.jsonl."""
     recs = list(read_done(os.path.join(out_dir, "drafts_raw.jsonl")).values())
     ok = sorted((r for r in recs if not r.get("problems")), key=lambda r: r["chain_id"])
-    questions = [to_question(r, i + 1, by_id) for i, r in enumerate(ok)]
-    data = {"name": "multihop_hard_v3_drafts", "version": "1", "language": "ne",
-            "note": "LLM-drafted 3-document questions (gemma3:12b), automatically checked, "
+    questions = [to_question(r, i + 1, by_id, tag) for i, r in enumerate(ok)]
+    data = {"name": f"multihop_hard_v{tag}_drafts", "version": "1", "language": "ne",
+            "note": note or "LLM-drafted 3-document questions (gemma3:12b), automatically checked, "
                     "verified=false until a person accepts them in review_sheet.csv. "
                     "Documents used by earlier multi-hop sets are excluded; split is by document.",
             "questions": questions}
-    with open(os.path.join(out_dir, "multihop_hard_v3_drafts.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out_dir, f"multihop_hard_v{tag}_drafts.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
     with open(os.path.join(out_dir, "review_sheet.csv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
